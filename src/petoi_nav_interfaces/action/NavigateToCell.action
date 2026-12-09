@@ -1,0 +1,11 @@
+GridCell target
+---
+bool success
+string message
+RobotPose2D final_pose
+---
+string state
+float64 distance_remaining
+uint32 waypoint_index
+uint32 waypoint_count
+uint32 replans

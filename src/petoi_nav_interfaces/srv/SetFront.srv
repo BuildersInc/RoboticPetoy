@@ -1,0 +1,8 @@
+# Point (field coordinates, m) the robot's front faces, e.g. the clicked gripper.
+# The localization derives heading_offset_deg from it, so that theta points from the marker to this point.
+float64 x
+float64 y
+---
+bool success
+string message
+float64 heading_offset_deg

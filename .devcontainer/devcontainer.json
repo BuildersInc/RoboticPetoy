@@ -1,0 +1,37 @@
+{
+  "name": "ROS 2 Jazzy",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "remoteUser": "ubuntu",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/RoboticAssingment2,type=bind",
+  "workspaceFolder": "/workspaces/RoboticAssingment2",
+  "initializeCommand": "sh -c 'command -v xhost >/dev/null && xhost +local: >/dev/null || echo \"xhost not found on host; X11 apps may be refused\"'",
+  "runArgs": [
+    "--network=host",
+    "--ipc=host",
+    "--volume=/dev:/dev",
+    "--device-cgroup-rule=c 166:* rmw",
+    "--device-cgroup-rule=c 188:* rmw",
+    "--device-cgroup-rule=c 81:* rmw",
+    "--device=/dev/dri"
+  ],
+  "mounts": [
+    "source=/tmp/.X11-unix,target=/tmp/.X11-unix,type=bind,consistency=cached"
+  ],
+  "containerEnv": {
+    "ROS_DOMAIN_ID": "0",
+    "ROS_AUTOMATIC_DISCOVERY_RANGE": "SUBNET",
+    "DISPLAY": "${localEnv:DISPLAY}",
+    "QT_X11_NO_MITSHM": "1"
+  },
+  "postCreateCommand": "sudo apt-get update && rosdep update && rosdep install --from-paths src --ignore-src -y && bash -c 'source /opt/ros/jazzy/setup.bash && colcon build --symlink-install'",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-iot.vscode-ros"
+      ]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+std_msgs/Header header
+bool valid
+string method
+uint32 image_width
+uint32 image_height
+float64[8] corners_px
+float64[9] image_to_world
+float64 width_m
+float64 height_m
+uint32 rows
+uint32 cols

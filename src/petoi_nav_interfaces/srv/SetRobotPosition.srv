@@ -1,0 +1,7 @@
+# Where the robot (its marker) is, in field coordinates (m), e.g. clicked when the localization lost it.
+# The localization searches the marker intensively around this point for a few seconds.
+float64 x
+float64 y
+---
+bool success
+string message

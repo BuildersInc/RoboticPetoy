@@ -1,0 +1,12 @@
+GridCell start
+float64 start_theta
+GridCell goal
+bool has_start_position  # true: start_x/start_y is the real robot position, used to pick a start node on the same side of the lines
+float64 start_x
+float64 start_y
+---
+bool success
+string message
+GridCell[] path
+float64[] waypoints  # 'outside' strategy: flat [x1, y1, x2, y2, ...] (m) to drive to in order, last = goal
+bool[] backward      # per waypoint: drive there backwards (leaving the field without turning on it)

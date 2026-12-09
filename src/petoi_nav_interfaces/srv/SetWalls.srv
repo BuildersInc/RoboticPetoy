@@ -1,0 +1,8 @@
+# action: 'add'    -> append the lines in walls (flat [x1, y1, x2, y2, ...], m)
+#         'remove' -> remove the line nearest to the point walls = [x, y]
+#         'clear'  -> remove all lines
+string action
+float64[] walls
+---
+bool success
+string message

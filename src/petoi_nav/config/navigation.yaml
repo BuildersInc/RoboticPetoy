@@ -1,0 +1,120 @@
+/**:
+  ros__parameters:
+    field:
+      width_m: 0.380   # x axis: along the bottom edge in the camera image (4 cells)
+      height_m: 0.287  # y axis: towards the top of the camera image (3 cells)
+    grid:
+      cell_size_m: 0.096
+      rows: 3  # only used when cell_size_m <= 0
+      cols: 4
+      targets: corners
+
+camera:
+  ros__parameters:
+    width: 1280
+    height: 720
+    fps: 30.0
+    fourcc: MJPG
+
+field_calibration:
+  ros__parameters:
+    calibration_file: ~/.ros/petoi_field_calibration.json
+
+localization:
+  ros__parameters:
+    method: aruco
+    aruco:
+      dictionary: DICT_ARUCO_ORIGINAL
+      upscale: 2.0
+      roi_margin: 80
+      hint_upscale: 3.0  # upscaling for the search around a clicked position
+    heading_offset_deg: 0.0  # overridden by heading_file once the front was set in the visualization ('f')
+    heading_file: ~/.ros/petoi_heading_offset.json
+    reference_offset_m: 0.15  # robot position = gripper, 15 cm in front of the marker center
+    marker_height_m: 0.0
+    camera_height_m: 0.0
+    max_outside_m: -1.0  # < 0 = no limit, robot may stand outside the field
+    position_search_radius_m: 0.20  # 'p' in the visualization: search radius around the clicked position
+    position_search_time_s: 15.0
+
+grid_manager:
+  ros__parameters:
+    obstacles: [-1]  # flat list [row, col, row, col, ...] of node indices (corners when grid.targets = corners)
+    publish_rate: 5.0
+    walls_file: ~/.ros/petoi_walls.json  # lines drawn in the visualization ('l'), '' = not saved
+
+path_planner:
+  ros__parameters:
+    # outside: walk around the field and reach the goal straight from the nearest edge (body stays off the field)
+    # grid:    A* over the grid nodes across the field (old behaviour)
+    strategy: outside
+    outside:
+      margin_m: 0.05             # gripper keeps this distance to the field while walking around it
+      approach_distance_m: 0.10  # staging point in front of the field edge, then straight in to the goal
+      exit_extra_m: 0.03         # walk this far beyond the margin when leaving the field
+      inside_weight: 3.0         # 1 m on the field costs as much as 3 m around it
+      obstacle_clearance_m: 0.04 # final straight move keeps this distance to obstacle points
+    allow_diagonal: true
+    turn_cost: 0.5
+    inflation_cells: 0
+    wall_clearance_m: 0.02  # path segments keep at least this distance to the drawn lines
+
+motion_controller:
+  ros__parameters:
+    driver: twist
+    twist:
+      topic: /bittle_01/cmd_vel
+      linear_speed: 0.2
+      angular_speed: 0.6
+    command_rate: 10.0
+    pose_timeout: 0.5
+    localization_lost_abort_after: 10.0
+    settle_time: 0.4
+    position_tolerance: 0.03
+    heading_tolerance_deg: 15.0
+    forward_speed: 0.05
+    turn_rate_deg: 30.0
+    min_pulse: 0.3
+    max_forward_pulse: 1.5
+    max_turn_pulse: 1.5
+    adapt_gain: 0.3
+    min_progress: 0.005
+    max_failed_pulses: 4
+    max_pulses: 60
+    backward_distance: 0.05
+    reference_offset_m: 0.15  # turning center (body) -> gripper; keep equal to localization.reference_offset_m
+
+auto:
+  # key 'a' in the visualization: blue stone = goal, red objects = obstacles
+  ros__parameters:
+    border_m: 0.02           # objects are searched on the field plus this border
+    min_area_m2: 0.00008     # ignore smaller colour blobs (0.8 cm^2)
+    obstacle_extra_m: 0.01   # grid nodes within object radius + this become obstacles
+    robot_ignore_m: 0.05     # ignore blobs this close to the robot body
+    reference_offset_m: 0.15 # keep equal to localization.reference_offset_m
+    # HSV ranges (H 0..179); red has two because it wraps around 0
+    red:
+      low0: [0, 90, 60]
+      high0: [10, 255, 255]
+      low1: [170, 90, 60]
+      high1: [179, 255, 255]
+    blue:
+      low0: [90, 60, 90]
+      high0: [130, 255, 255]
+
+navigator:
+  ros__parameters:
+    loop_rate: 5.0
+    goal_tolerance: 0.03
+    waypoint_tolerance: 0.04
+    deviation_threshold: 0.06
+    pose_timeout: 0.5
+    localization_lost_abort_after: 15.0
+    max_replans: 20
+    service_timeout: 3.0
+
+visualization:
+  ros__parameters:
+    show_window: true
+    top_view_px_per_m: 1500.0
+    rate: 15.0
