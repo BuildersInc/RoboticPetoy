@@ -22,8 +22,10 @@ class PlannerNode(Node):
         # 'grid':    A* over the grid nodes across the field
         self.strategy = self.declare_parameter('strategy', 'outside').value
         p = lambda name, value: self.declare_parameter(f'outside.{name}', value).value
-        self.outside = OutsideSettings(margin=p('margin_m', 0.05), approach_distance=p('approach_distance_m', 0.10),
-                                       exit_extra=p('exit_extra_m', 0.03), inside_weight=p('inside_weight', 3.0),
+        self.outside = OutsideSettings(reference_offset=p('reference_offset_m', 0.15),
+                                       body_radius=p('body_radius_m', 0.04), body_margin=p('body_margin_m', 0.03),
+                                       approach_distance=p('approach_distance_m', 0.10),
+                                       exit_extra=p('exit_extra_m', 0.02), inside_weight=p('inside_weight', 3.0),
                                        wall_clearance=self.wall_clearance,
                                        obstacle_clearance=p('obstacle_clearance_m', 0.04))
         self.grid = None

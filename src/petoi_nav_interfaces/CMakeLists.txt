@@ -8,6 +8,7 @@ find_package(action_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/GridCell.msg"
+  "msg/GridPoint.msg"
   "msg/GridState.msg"
   "msg/FieldCalibration.msg"
   "msg/RobotPose2D.msg"

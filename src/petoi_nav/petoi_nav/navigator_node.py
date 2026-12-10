@@ -13,7 +13,7 @@ from std_msgs.msg import Empty
 from petoi_nav.common import LATCHED, declare_lattice, run
 from petoi_nav.grid import OBSTACLE, corner_cells, crosses_any, walls_from_flat
 from petoi_nav_interfaces.action import MoveToWaypoint, NavigateToCell
-from petoi_nav_interfaces.msg import GridCell, GridState, NavigationStatus, RobotPose2D
+from petoi_nav_interfaces.msg import GridCell, GridPoint, GridState, NavigationStatus, RobotPose2D
 from petoi_nav_interfaces.srv import PlanPath
 
 
@@ -55,6 +55,8 @@ class NavigatorNode(Node):
         self.create_subscription(RobotPose2D, 'robot/pose', self.on_pose, 10, callback_group=self.group)
         self.create_subscription(GridState, 'grid/state', self.on_grid, LATCHED, callback_group=self.group)
         self.create_subscription(GridCell, 'navigation/goal', self.on_goal_topic, 10, callback_group=self.group)
+        # goal as integer grid coordinates: x = column, y = row, (0, 0) = bottom left
+        self.create_subscription(GridPoint, 'navigation/goal_xy', self.on_goal_xy, 10, callback_group=self.group)
         self.create_subscription(Empty, 'navigation/cancel', self.on_cancel_topic, 10, callback_group=self.group)
         self.status_pub = self.create_publisher(NavigationStatus, 'navigation/status', 10)
         self.path_pub = self.create_publisher(Path, 'navigation/path', LATCHED)
@@ -73,6 +75,14 @@ class NavigatorNode(Node):
     def on_grid(self, msg):
         self.grid = np.array(msg.cells, dtype=np.uint8).reshape(msg.rows, msg.cols)
         self.walls = walls_from_flat(msg.walls)
+
+    def on_goal_xy(self, msg):
+        if not (0 <= msg.x < self.cols and 0 <= msg.y < self.rows):
+            self.get_logger().warning(f'goal ({msg.x}, {msg.y}) outside the grid: x must be 0..{self.cols - 1}, '
+                                      f'y 0..{self.rows - 1}')
+            return
+        self.get_logger().info(f'goal x={msg.x} y={msg.y} received on navigation/goal_xy')
+        self.self_client.send_goal_async(NavigateToCell.Goal(target=GridCell(row=msg.y, col=msg.x)))
 
     def on_goal_topic(self, msg):
         self.get_logger().info(f'goal cell ({msg.row}, {msg.col}) received on topic')

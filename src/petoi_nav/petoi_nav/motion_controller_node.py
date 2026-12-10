@@ -6,7 +6,7 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.node import Node
 
-from petoi_nav.common import run
+from petoi_nav.common import declare_field_parameters, run
 from petoi_nav.drivers import create_driver
 from petoi_nav.field import wrap_angle
 from petoi_nav_interfaces.action import MoveToWaypoint
@@ -41,6 +41,10 @@ class MotionControllerNode(Node):
         self.backward_distance = p('backward_distance', 0.05)
         # distance from the turning center (body) to the pose reference (gripper); must match the localization
         self.reference_offset = p('reference_offset_m', 0.0)
+        # zone around the marker centre (body) that must never touch the field; 0 = no check
+        self.body_radius = p('body_radius_m', 0.0)
+        self.body_speed_factor = p('body_check_speed_factor', 1.3)  # assume the step may be this much longer
+        self.field_w, self.field_h = declare_field_parameters(self)[:2]
 
         self.group = ReentrantCallbackGroup()
         self.pose = None
@@ -178,6 +182,14 @@ class MotionControllerNode(Node):
                 # aligned: the waypoint is ahead of (or, walking backwards, behind) the gripper on its line
                 command = 'forward' if along > 0 else 'backward'
                 duration = clamp(max(abs(along), 0.005) / self.forward_speed, self.min_pulse, self.max_forward_pulse)
+            if command in ('forward', 'backward') and self.body_radius > 0:
+                sign = 1.0 if command == 'forward' else -1.0
+                step = self.forward_speed * duration * self.body_speed_factor
+                allowed = self.allowed_body_step(body, (sign * heading[0], sign * heading[1]), step)
+                if allowed < step:
+                    if allowed < self.forward_speed * self.min_pulse * self.body_speed_factor:
+                        return False, 'stopped: the body zone would touch the field'
+                    duration = allowed / (self.forward_speed * self.body_speed_factor)
             feedback.state = command
             goal_handle.publish_feedback(feedback)
             self.get_logger().debug(f'{command} {duration:.2f}s  error={math.degrees(error):.0f}deg '
@@ -199,6 +211,21 @@ class MotionControllerNode(Node):
                 if failures >= self.max_failed_pulses:
                     return False, f'robot does not respond to {command} commands'
         return False, 'pulse limit reached'
+
+    def field_distance(self, p):
+        return math.hypot(max(-p[0], 0.0, p[0] - self.field_w), max(-p[1], 0.0, p[1] - self.field_h))
+
+    def allowed_body_step(self, body, direction, step, resolution=0.002):
+        """How far the body may walk in direction before its zone would touch the field.
+        Moving away from the field is always allowed, even if the zone already touches it."""
+        previous = self.field_distance(body)
+        for k in range(1, int(step / resolution) + 2):
+            travelled = min(k * resolution, step)
+            distance = self.field_distance((body[0] + travelled * direction[0], body[1] + travelled * direction[1]))
+            if distance < self.body_radius and distance < previous - 1e-9:
+                return max(0.0, travelled - resolution)
+            previous = distance
+        return step
 
     def verify(self, command, duration, start, pose):
         x0, y0, theta0 = start

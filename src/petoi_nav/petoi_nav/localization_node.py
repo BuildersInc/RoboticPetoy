@@ -14,7 +14,7 @@ from petoi_nav.common import LATCHED, declare_grid_parameters, run
 from petoi_nav.field import Lattice, model_from_msg, wrap_angle
 from petoi_nav.image_conv import from_msg
 from petoi_nav.localization import create_estimator
-from petoi_nav_interfaces.msg import FieldCalibration, RobotPose2D
+from petoi_nav_interfaces.msg import FieldCalibration, GridPoint, RobotPose2D
 from petoi_nav_interfaces.srv import SetFront, SetRobotPosition
 
 
@@ -42,6 +42,10 @@ class LocalizationNode(Node):
         self.add_on_set_parameters_callback(self.on_parameters)
         self.create_service(SetFront, 'localization/set_front', self.on_set_front)
         self.publisher = self.create_publisher(RobotPose2D, 'robot/pose', 10)
+        # grid node the gripper touches: x = column, y = row, (0, 0) bottom left; (-1, -1) = none
+        self.touch_radius = self.declare_parameter('touch_radius_m', 0.03).value
+        self.touch_publisher = self.create_publisher(GridPoint, 'robot/grid_xy', LATCHED)
+        self.touched = None
         self.create_subscription(FieldCalibration, 'field/calibration', self.on_calibration, LATCHED)
         self.create_subscription(Image, 'camera/image_raw', self.on_image, qos_profile_sensor_data)
 
@@ -158,6 +162,17 @@ class LocalizationNode(Node):
                     pose.cell.row, pose.cell.col = self.lattice.from_world(x, y)
                     pose.pixel_u, pose.pixel_v = (float(v) for v in self.model.world_to_pixel([(x, y)])[0])
         self.publisher.publish(pose)
+        self.publish_touched(pose)
+
+    def publish_touched(self, pose):
+        touched = (-1, -1)
+        if pose.valid and self.lattice is not None:
+            row, col = self.lattice.from_world(pose.x, pose.y)
+            if math.dist(self.lattice.to_world(row, col), (pose.x, pose.y)) <= self.touch_radius:
+                touched = (col, row)
+        if touched != self.touched:  # only on change; latched, so new subscribers get the current value
+            self.touched = touched
+            self.touch_publisher.publish(GridPoint(x=touched[0], y=touched[1]))
 
 
 def main():

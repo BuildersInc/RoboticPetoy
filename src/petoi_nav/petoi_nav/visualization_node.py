@@ -25,6 +25,8 @@ class VisualizationNode(Node):
         super().__init__('visualization')
         self.show_window = self.declare_parameter('show_window', True).value and has_display()
         self.top_scale = self.declare_parameter('top_view_px_per_m', 1500.0).value
+        self.reference_offset = self.declare_parameter('reference_offset_m', 0.15).value
+        self.body_radius = self.declare_parameter('body_radius_m', 0.04).value
         self.window = 'Petoi navigation'
         self.targets, self.cell_size = declare_grid_parameters(self)
         self.frame = self.model = self.lattice = self.pose = self.grid = self.status = None
@@ -111,9 +113,9 @@ class VisualizationNode(Node):
                 u, v = to_px([lattice.to_world(row, col)])[0].astype(int)
                 if lattice.at_corners:
                     cv2.circle(canvas, (u, v), 3, (200, 200, 0), -1)
-                    cv2.putText(canvas, f'{row},{col}', (u + 4, v - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (200, 200, 0), 1)
+                    cv2.putText(canvas, f'{col},{row}', (u + 4, v - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (200, 200, 0), 1)
                 else:
-                    cv2.putText(canvas, f'{row},{col}', (u - 15, v + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 0), 1)
+                    cv2.putText(canvas, f'{col},{row}', (u - 15, v + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 0), 1)
         for a, b in self.walls:
             a, b = to_px([a, b]).astype(int)
             cv2.line(canvas, tuple(a), tuple(b), (0, 0, 255), 4, cv2.LINE_AA)
@@ -133,6 +135,14 @@ class VisualizationNode(Node):
             tip = (self.pose.x + length * math.cos(self.pose.theta), self.pose.y + length * math.sin(self.pose.theta))
             center, tip = to_px([(self.pose.x, self.pose.y), tip]).astype(int)
             cv2.circle(canvas, tuple(center), 8, (0, 140, 255), -1)
+            if self.body_radius > 0:
+                # zone around the marker centre that must not touch the field
+                bx = self.pose.x - self.reference_offset * math.cos(self.pose.theta)
+                by = self.pose.y - self.reference_offset * math.sin(self.pose.theta)
+                angles = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+                ring = to_px(np.column_stack([bx + self.body_radius * np.cos(angles),
+                                              by + self.body_radius * np.sin(angles)])).astype(np.int32)
+                cv2.polylines(canvas, [ring], True, (0, 140, 255), 2, cv2.LINE_AA)
             cv2.arrowedLine(canvas, tuple(center), tuple(tip), (0, 140, 255), 3, cv2.LINE_AA, tipLength=0.3)
         elif self.pose is not None and self.pose.manual:
             center = tuple(to_px([(self.pose.x, self.pose.y)]).astype(int)[0])
@@ -143,7 +153,7 @@ class VisualizationNode(Node):
         lines = [f'calibration: {self.model.method if self.model else "missing"}']
         if self.pose is not None and self.pose.valid:
             lines.append(f'robot: x={self.pose.x:.3f} y={self.pose.y:.3f} m  theta={math.degrees(self.pose.theta):.0f} deg'
-                         f'  cell=({self.pose.cell.row},{self.pose.cell.col})')
+                         f'  grid x,y=({self.pose.cell.col},{self.pose.cell.row})')
         elif self.pose is not None and self.pose.manual:
             lines.append(f'robot: searching around clicked position x={self.pose.x:.3f} y={self.pose.y:.3f} m')
         else:

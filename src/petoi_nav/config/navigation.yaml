@@ -36,6 +36,7 @@ localization:
     max_outside_m: -1.0  # < 0 = no limit, robot may stand outside the field
     position_search_radius_m: 0.20  # 'p' in the visualization: search radius around the clicked position
     position_search_time_s: 15.0
+    touch_radius_m: 0.1  # robot/grid_xy: grid node counts as touched when the gripper is this close
 
 grid_manager:
   ros__parameters:
@@ -49,9 +50,11 @@ path_planner:
     # grid:    A* over the grid nodes across the field (old behaviour)
     strategy: outside
     outside:
-      margin_m: 0.05             # gripper keeps this distance to the field while walking around it
-      approach_distance_m: 0.10  # staging point in front of the field edge, then straight in to the goal
-      exit_extra_m: 0.03         # walk this far beyond the margin when leaving the field
+      reference_offset_m: 0.15   # marker centre (turning point) -> gripper; keep equal to localization
+      body_radius_m: 0.04        # zone around the marker centre that must never touch the field
+      body_margin_m: 0.03        # extra distance of that zone while walking around the field (covers steering errors)
+      approach_distance_m: 0.10  # the body walks this far straight in for the final approach
+      exit_extra_m: 0.02         # walk this much further when leaving the field area
       inside_weight: 3.0         # 1 m on the field costs as much as 3 m around it
       obstacle_clearance_m: 0.04 # final straight move keeps this distance to obstacle points
     allow_diagonal: true
@@ -83,6 +86,7 @@ motion_controller:
     max_pulses: 60
     backward_distance: 0.05
     reference_offset_m: 0.15  # turning center (body) -> gripper; keep equal to localization.reference_offset_m
+    body_radius_m: 0.04       # hard check: a straight step never brings this zone around the marker onto the field
 
 auto:
   # key 'a' in the visualization: blue stone = goal, red objects = obstacles
@@ -115,6 +119,8 @@ navigator:
 
 visualization:
   ros__parameters:
+    reference_offset_m: 0.15  # draws the body zone around the marker centre
+    body_radius_m: 0.04
     show_window: true
     top_view_px_per_m: 1500.0
     rate: 15.0
