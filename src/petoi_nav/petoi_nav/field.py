@@ -195,3 +195,15 @@ def model_from_msg(msg):
 
 def wrap_angle(angle):
     return math.atan2(math.sin(angle), math.cos(angle))
+
+
+def correct_parallax(model, points, object_height, camera_height):
+    """World points of something object_height above the field, seen from a camera camera_height above it,
+    moved to where they really are (the camera sees raised points further away from the image centre)."""
+    points = np.asarray(points, dtype=np.float64)
+    if object_height <= 0 or camera_height <= object_height:
+        return points
+    w, h = model.image_size
+    nadir = model.pixel_to_world([(w / 2, h / 2)])[0]
+    return nadir + (points - nadir) * (1 - object_height / camera_height)
+

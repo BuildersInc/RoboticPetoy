@@ -2,9 +2,16 @@ float64 x
 float64 y
 float64 tolerance
 bool backward  # reach the waypoint walking backwards
+bool allow_field  # the body zone may touch the field on the way (planned least-field route)
+bool precise  # final goal: after reaching tolerance, fine-position the gripper with averaged measurements
+float64 precise_tolerance  # target accuracy of the fine positioning (m), 0 = parameter default
+bool turn_only  # only turn on the spot until the front points to x/y (nothing else)
 ---
 bool success
 string message
+float64 final_x  # averaged gripper position at the end (m)
+float64 final_y
+float64 final_error  # distance gripper -> goal at the end (m)
 ---
 float64 distance
 float64 heading_error

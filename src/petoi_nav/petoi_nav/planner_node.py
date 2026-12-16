@@ -4,7 +4,7 @@ from rclpy.node import Node
 from petoi_nav.common import LATCHED, declare_lattice, run
 from petoi_nav.grid import (OBSTACLE, crosses_any, inflate, plan, point_segment_distance, wall_checker,
                             walls_from_flat)
-from petoi_nav.outside_planner import OutsideSettings, plan_outside
+from petoi_nav.outside_planner import OutsideSettings, plan_direct, plan_outside
 from petoi_nav_interfaces.msg import GridCell, GridState
 from petoi_nav_interfaces.srv import PlanPath
 
@@ -24,10 +24,20 @@ class PlannerNode(Node):
         p = lambda name, value: self.declare_parameter(f'outside.{name}', value).value
         self.outside = OutsideSettings(reference_offset=p('reference_offset_m', 0.15),
                                        body_radius=p('body_radius_m', 0.04), body_margin=p('body_margin_m', 0.03),
-                                       approach_distance=p('approach_distance_m', 0.10),
+                                       approach_distance=p('approach_distance_m', 0.05),
+                                       align_distance=p('align_distance_m', 0.05),
+                                       line_tolerance=p('line_tolerance_m', 0.015),
+                                       diagonal_approaches=p('diagonal_approaches', False),
+                                       direct_first=p('direct_first', True),
+                                       approach_from_outside=p('approach_from_outside', True),
+                                       entry_margin=p('entry_margin_m', 0.01),
                                        exit_extra=p('exit_extra_m', 0.02), inside_weight=p('inside_weight', 3.0),
                                        wall_clearance=self.wall_clearance,
-                                       obstacle_clearance=p('obstacle_clearance_m', 0.04))
+                                       obstacle_clearance=p('obstacle_clearance_m', 0.04),
+                                       facing_weight=p('facing_weight', 3.0),
+                                       backward_factor=p('backward_factor', 1.3),
+                                       turn_cost=p('turn_cost_m_per_rad', 0.05),
+                                       min_split=p('min_split_m', 0.05))
         self.grid = None
         self.walls = []
         self.create_subscription(GridState, 'grid/state', self.on_grid, LATCHED)
@@ -59,7 +69,7 @@ class PlannerNode(Node):
             response.success, response.message = False, f'grid {self.grid.shape} does not match lattice {self.lattice.shape}'
             return response
         goal = (request.goal.row, request.goal.col)
-        if self.strategy == 'outside':
+        if self.strategy in ('outside', 'direct'):
             return self.plan_outside(request, goal, response)
         blocked = inflate(self.grid == OBSTACLE, self.inflation)
         start = self.pick_start(request, blocked)
@@ -91,15 +101,25 @@ class PlannerNode(Node):
         if not request.has_start_position:
             request.start_x, request.start_y = self.lattice.to_world(request.start.row, request.start.col)
         obstacles = [self.lattice.to_world(r, c) for r, c in zip(*np.nonzero(self.grid == OBSTACLE))]
-        route, message = plan_outside((request.start_x, request.start_y), request.start_theta,
-                                      self.lattice.to_world(*goal), self.lattice.width_m, self.lattice.height_m,
-                                      self.walls, obstacles, self.outside)
+        # exact target (e.g. the measured stone) instead of the node position, if given
+        goal_xy = (request.goal_x, request.goal_y) if request.has_goal_position else self.lattice.to_world(*goal)
+        route = None
+        if self.strategy == 'direct':
+            route, message = plan_direct((request.start_x, request.start_y), request.start_theta, goal_xy,
+                                         self.walls, obstacles, self.outside)
+            if route is None:
+                self.get_logger().warning(f'{message}: walking around the field instead (not facing the goal)')
+        if route is None:
+            route, message = plan_outside((request.start_x, request.start_y), request.start_theta, goal_xy,
+                                          self.lattice.width_m, self.lattice.height_m,
+                                          self.walls, obstacles, self.outside)
         response.success, response.message = route is not None, message
         if route:
             response.waypoints = [float(v) for w in route for v in w.xy]
             response.backward = [bool(w.backward) for w in route]
+            response.allow_field = [bool(w.allow_field) for w in route]
             response.path = [GridCell(row=goal[0], col=goal[1])]
-        self.get_logger().info(f'outside plan to {goal}: {message}: ' + ' -> '.join(
+        self.get_logger().info(f'{self.strategy} plan to {goal}: {message}: ' + ' -> '.join(
             f'({w.x:.2f}, {w.y:.2f}{" back" if w.backward else ""})' for w in route or []))
         return response
 

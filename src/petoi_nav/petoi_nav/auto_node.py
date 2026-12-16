@@ -1,13 +1,7 @@
-"""'Automatic' mode: find the blue target stone and red obstacles on the field and drive to the stone.
-
-Service auto/start (std_srvs/Trigger), e.g. key 'a' in the visualization:
-  1. detect red and blue objects in the latest camera image (field area only)
-  2. red objects -> obstacle nodes in the grid (replacing the ones from the previous detection)
-  3. blue stone -> navigation goal
-"""
 import math
 import time
 
+from geometry_msgs.msg import Point
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -15,7 +9,7 @@ from sensor_msgs.msg import Image
 from std_srvs.srv import Trigger
 
 from petoi_nav.common import LATCHED, declare_grid_parameters, run
-from petoi_nav.field import Lattice, model_from_msg
+from petoi_nav.field import Lattice, correct_parallax, model_from_msg
 from petoi_nav.grid import FREE, OBSTACLE
 from petoi_nav.image_conv import from_msg
 from petoi_nav.objects import DEFAULT_COLORS, detect_objects, nodes_covered
@@ -32,6 +26,11 @@ class AutoNode(Node):
         self.obstacle_extra = p('obstacle_extra_m', 0.01)  # nodes within object radius + this are blocked
         self.robot_ignore = p('robot_ignore_m', 0.05)     # ignore blobs this close to the robot body
         self.reference_offset = p('reference_offset_m', 0.15)
+        # drive the gripper to the measured stone centre instead of the nearest grid node
+        self.exact_target = p('exact_target', True)
+        self.max_target_offset = p('max_target_offset_m', 0.06)  # farther from its node: use the node
+        self.stone_height = p('stone_height_m', 0.0)   # top face of the stone above the field (parallax)
+        self.camera_height = p('camera_height_m', 0.0)
         self.colors = {name: [(tuple(p(f'{name}.low{i}', list(low))), tuple(p(f'{name}.high{i}', list(high))))
                               for i, (low, high) in enumerate(ranges)]
                        for name, ranges in DEFAULT_COLORS.items()}
@@ -47,6 +46,7 @@ class AutoNode(Node):
                                  callback_group=self.group)
         self.cells_client = self.create_client(SetCellState, 'grid/set_cells', callback_group=self.group)
         self.goal_pub = self.create_publisher(GridCell, 'navigation/goal', 10)
+        self.position_pub = self.create_publisher(Point, 'navigation/goal_position', 10)
         self.create_service(Trigger, 'auto/start', self.on_start, callback_group=self.group)
 
     def on_image(self, msg):
@@ -57,7 +57,6 @@ class AutoNode(Node):
         self.lattice = Lattice.from_model(self.model, self.targets, self.cell_size) if self.model else None
 
     def robot_segments(self):
-        """Body and gripper of the robot, so that its own colours are not taken for objects."""
         if self.pose is None or not self.pose.valid:
             return []
         gripper = (self.pose.x, self.pose.y)
@@ -91,7 +90,9 @@ class AutoNode(Node):
         if not blue:
             response.success, response.message = False, 'no blue target stone found on the field'
             return response
-        target = self.lattice.from_world(blue[0].x, blue[0].y)
+        stone = correct_parallax(self.model, [(blue[0].x, blue[0].y)], self.stone_height, self.camera_height)[0]
+        target = self.lattice.from_world(*stone)
+        offset = math.dist(stone, self.lattice.to_world(*target))
         obstacles = sorted({node for o in red for node in nodes_covered(self.lattice, o, self.obstacle_extra)})
         if target in obstacles:
             response.success, response.message = False, f'blue stone {target} is covered by a red obstacle'
@@ -103,10 +104,15 @@ class AutoNode(Node):
             return response
         self.auto_obstacles = obstacles
         time.sleep(0.3)  # let planner and navigator receive the new grid before the goal
-        self.goal_pub.publish(GridCell(row=target[0], col=target[1]))
+        exact = self.exact_target and offset <= self.max_target_offset
+        if exact:
+            self.position_pub.publish(Point(x=float(stone[0]), y=float(stone[1])))
+        else:
+            self.goal_pub.publish(GridCell(row=target[0], col=target[1]))
         response.success = True
-        response.message = (f'blue stone at {target}, red obstacles at {obstacles or "none"} '
-                            f'-> driving to {target}')
+        response.message = (f'blue stone at ({stone[0]:.3f}, {stone[1]:.3f}) m, node {target} '
+                            f'({offset * 1000:.0f} mm away), red obstacles at {obstacles or "none"} -> driving to '
+                            + (f'the stone centre' if exact else f'node {target}'))
         self.get_logger().info(response.message)
         return response
 

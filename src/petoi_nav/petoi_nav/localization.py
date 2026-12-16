@@ -17,7 +17,6 @@ class PoseEstimator:
         raise NotImplementedError
 
 
-# more tolerant settings for the search around a clicked position (slower, only used on a small region)
 THOROUGH_PARAMETERS = dict(adaptiveThreshWinSizeMin=3, adaptiveThreshWinSizeMax=53, adaptiveThreshWinSizeStep=4,
                            minMarkerPerimeterRate=0.01, perspectiveRemovePixelPerCell=8,
                            perspectiveRemoveIgnoredMarginPerCell=0.25, errorCorrectionRate=0.8)
@@ -29,6 +28,10 @@ def make_detector(dictionary, overrides=None):
     else:
         parameters = cv2.aruco.DetectorParameters_create()
     parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    # the marker sits in a white frame on the dark robot: the outer edge of that frame is found as a second,
+    # slightly larger square. With the default (0.05) OpenCV keeps only the larger of two such close squares,
+    # the frame, which has no valid code, and throws the real marker away.
+    parameters.minMarkerDistanceRate = 0.0
     for name, value in (overrides or {}).items():
         setattr(parameters, name, value)
     if hasattr(cv2.aruco, 'ArucoDetector'):
@@ -71,7 +74,6 @@ class ArucoPoseEstimator(PoseEstimator):
         return gray[y0:y1, x0:x1], np.array([x0, y0], dtype=np.float64)
 
     def _search_hint(self, gray, hint):
-        """Thorough search in the region the user clicked: contrast enhanced and stronger upscaling."""
         u, v, r = hint
         crop, offset = self._crop(gray, u - r, v - r, u + r, v + r)
         if crop.size == 0:

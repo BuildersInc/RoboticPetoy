@@ -1,8 +1,12 @@
 GridCell target
+bool has_target_position  # true: land the gripper exactly on target_x/target_y (e.g. the measured stone),
+float64 target_x          # the grid node 'target' is only used for planning
+float64 target_y
 ---
 bool success
 string message
 RobotPose2D final_pose
+float64 final_error  # distance gripper -> goal at the end (m)
 ---
 string state
 float64 distance_remaining

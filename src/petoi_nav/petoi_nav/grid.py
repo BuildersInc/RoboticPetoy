@@ -26,7 +26,6 @@ def inflate(blocked, cells):
 
 
 def walls_from_flat(flat):
-    """[x1, y1, x2, y2, ...] -> list of ((x1, y1), (x2, y2)); incomplete trailing values are ignored."""
     flat = list(flat)
     return [((flat[i], flat[i + 1]), (flat[i + 2], flat[i + 3])) for i in range(0, len(flat) - 3, 4)]
 
@@ -36,7 +35,6 @@ def _cross(o, a, b):
 
 
 def segments_cross(p1, p2, q1, q2):
-    """True if the segments intersect or touch."""
     d1, d2 = _cross(q1, q2, p1), _cross(q1, q2, p2)
     d3, d4 = _cross(p1, p2, q1), _cross(p1, p2, q2)
     if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)) and d1 and d2 and d3 and d4:
@@ -69,9 +67,6 @@ def crosses_any(a, b, walls):
 
 
 def wall_checker(walls, to_world, clearance, start=None):
-    """Returns edge_blocked(cell_a, cell_b) for plan(): an edge is blocked if it comes closer than `clearance`
-    to a line. Edges leaving `start` are only blocked if they really cross a line, so that a robot standing
-    next to a line can still move away from it."""
     if not walls:
         return None
     cache = {}

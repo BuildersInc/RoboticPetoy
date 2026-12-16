@@ -11,7 +11,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
 from petoi_nav.common import LATCHED, declare_grid_parameters, run
-from petoi_nav.field import Lattice, model_from_msg, wrap_angle
+from petoi_nav.field import Lattice, correct_parallax, model_from_msg, wrap_angle
 from petoi_nav.image_conv import from_msg
 from petoi_nav.localization import create_estimator
 from petoi_nav_interfaces.msg import FieldCalibration, GridPoint, RobotPose2D
@@ -46,6 +46,9 @@ class LocalizationNode(Node):
         self.touch_radius = self.declare_parameter('touch_radius_m', 0.03).value
         self.touch_publisher = self.create_publisher(GridPoint, 'robot/grid_xy', LATCHED)
         self.touched = None
+        # detection statistics, logged every 5 s when frames are missed
+        self.frames = self.detected = self.longest_gap = self.gap = 0
+        self.create_timer(5.0, self.log_detection_rate)
         self.create_subscription(FieldCalibration, 'field/calibration', self.on_calibration, LATCHED)
         self.create_subscription(Image, 'camera/image_raw', self.on_image, qos_profile_sensor_data)
 
@@ -125,11 +128,7 @@ class LocalizationNode(Node):
         return u, v, max(40.0, float(np.hypot(u2 - u, v2 - v)))
 
     def correct_parallax(self, points):
-        if self.marker_height <= 0 or self.camera_height <= self.marker_height:
-            return points
-        w, h = self.model.image_size
-        nadir = self.model.pixel_to_world([(w / 2, h / 2)])[0]
-        return nadir + (points - nadir) * (1 - self.marker_height / self.camera_height)
+        return correct_parallax(self.model, points, self.marker_height, self.camera_height)
 
     def on_image(self, msg):
         pose = RobotPose2D()
@@ -163,6 +162,18 @@ class LocalizationNode(Node):
                     pose.pixel_u, pose.pixel_v = (float(v) for v in self.model.world_to_pixel([(x, y)])[0])
         self.publisher.publish(pose)
         self.publish_touched(pose)
+        if self.model is not None:
+            self.frames += 1
+            self.detected += pose.valid
+            self.gap = 0 if pose.valid else self.gap + 1
+            self.longest_gap = max(self.longest_gap, self.gap)
+
+    def log_detection_rate(self):
+        if self.frames and self.detected < self.frames:
+            self.get_logger().warning(
+                f'marker detected in {self.detected}/{self.frames} frames (last 5 s), '
+                f'longest gap {self.longest_gap} frames')
+        self.frames = self.detected = self.longest_gap = 0
 
     def publish_touched(self, pose):
         touched = (-1, -1)

@@ -13,8 +13,13 @@ camera:
   ros__parameters:
     width: 1280
     height: 720
-    fps: 30.0
+    fps: 60.0
     fourcc: MJPG
+    # The autofocus kept refocusing and blurred the marker for several frames each time (main reason for lost
+    # localization). Fixed focus: 345 was sharpest for the field and the robot (Anker C200: 300..650, marker
+    # detected from 310 to 390). Refocus after moving the camera.
+    autofocus: false
+    focus: 345
 
 field_calibration:
   ros__parameters:
@@ -31,6 +36,9 @@ localization:
     heading_offset_deg: 0.0  # overridden by heading_file once the front was set in the visualization ('f')
     heading_file: ~/.ros/petoi_heading_offset.json
     reference_offset_m: 0.15  # robot position = gripper, 15 cm in front of the marker center
+    # parallax: the marker sits on the robot's back, the camera sees it shifted away from the image centre
+    # (marker 7 cm high, camera 60 cm: 12 % of the distance to the image centre, i.e. 2-3 cm at the field edge).
+    # Measure both heights (ground -> marker surface, ground -> camera lens) and enter them; 0 = no correction
     marker_height_m: 0.0
     camera_height_m: 0.0
     max_outside_m: -1.0  # < 0 = no limit, robot may stand outside the field
@@ -48,15 +56,37 @@ path_planner:
   ros__parameters:
     # outside: walk around the field and reach the goal straight from the nearest edge (body stays off the field)
     # grid:    A* over the grid nodes across the field (old behaviour)
+    # direct:  turn to the goal on the spot, then walk straight onto it: the front points to the goal the whole
+    #          time (the body may cross the field). If a line or obstacle is in the way: 'outside' instead.
+    # outside with direct_first: like direct whenever the body zone stays off the field that way, else around.
     strategy: outside
     outside:
       reference_offset_m: 0.15   # marker centre (turning point) -> gripper; keep equal to localization
       body_radius_m: 0.04        # zone around the marker centre that must never touch the field
       body_margin_m: 0.03        # extra distance of that zone while walking around the field (covers steering errors)
-      approach_distance_m: 0.10  # the body walks this far straight in for the final approach
+      # final approach at a right angle to the field edge: the body first walks align_distance on the approach
+      # line (so it arrives aligned, not swinging in from the side), then the gripper walks approach_distance
+      # straight onto the goal
+      approach_distance_m: 0.1  # last straight of the gripper onto the goal
+      align_distance_m: 0.1     # straight on the approach line before that
+      line_tolerance_m: 0.015    # body this close to the approach line: only the final straight is planned
+      diagonal_approaches: false # true: also approach diagonally (from the field corners)
+      approach_from_outside: true  # the straight onto the goal starts with the gripper outside the field (whole
+                                   # field part at a right angle); if that is not possible: approach_distance_m
+      entry_margin_m: 0.1       # ... this far outside the field edge
+      # direct first: turn to the goal and walk straight onto it (front to the goal the whole time) whenever the
+      # body zone stays off the field on that line and no line/obstacle is in the way. Checked again at every
+      # replan, so after walking around the field part of the way the robot goes straight as soon as it can.
+      direct_first: true
       exit_extra_m: 0.02         # walk this much further when leaving the field area
       inside_weight: 3.0         # 1 m on the field costs as much as 3 m around it
       obstacle_clearance_m: 0.04 # final straight move keeps this distance to obstacle points
+      # orientation: legs walking away from the goal are walked backwards, so the front (gripper) keeps pointing
+      # to the goal stone; turning on the spot costs, starting from the robot's current heading
+      facing_weight: 3.0         # extra cost per m walked with the back to the goal (0 = always forwards)
+      backward_factor: 1.3       # 1 m backwards costs as much as 1.3 m forwards
+      turn_cost_m_per_rad: 0.05  # a half turn (180 deg) costs as much as 16 cm of walking
+      min_split_m: 0.05          # a leg passing the goal may turn around where the goal is beside the robot
     allow_diagonal: true
     turn_cost: 0.5
     inflation_cells: 0
@@ -69,12 +99,17 @@ motion_controller:
       topic: /bittle_01/cmd_vel
       linear_speed: 0.2
       angular_speed: 0.6
+      slow_linear_speed: 0.05  # < 0.1: the bridge crawls (kcrF) instead of walking (kwkF)
+      pulse_topic: /bittle_01/pulse  # robot-timed pulses (link.robot_timed); empty string: none
     command_rate: 10.0
-    pose_timeout: 0.5
+    pose_timeout: 1.0  # no valid pose for this long = lost (single missed frames are tolerated)
     localization_lost_abort_after: 10.0
     settle_time: 0.4
     position_tolerance: 0.03
     heading_tolerance_deg: 15.0
+    status_period: 2.0        # s between '[status]' lines while a waypoint runs (what it is waiting for)
+    stall_warning: 15.0       # s in the same state: the status line becomes a warning '-> NO PROGRESS'
+    face_tolerance_deg: 10.0  # after every intermediate waypoint: turn until the front points to the goal
     forward_speed: 0.05
     turn_rate_deg: 30.0
     min_pulse: 0.3
@@ -85,8 +120,64 @@ motion_controller:
     max_failed_pulses: 4
     max_pulses: 60
     backward_distance: 0.05
-    reference_offset_m: 0.15  # turning center (body) -> gripper; keep equal to localization.reference_offset_m
-    body_radius_m: 0.04       # hard check: a straight step never brings this zone around the marker onto the field
+    # close to a waypoint: crawl and take only part of the remaining way per step (no overshooting)
+    slow_distance_m: 0.08
+    slow_forward_speed: 0.025  # first guess for crawling (m/s), adapted from the measured steps
+    slow_step_fraction: 0.7    # walk 70 % of the remaining distance, then measure again
+    slow_turn_fraction: 0.8    # turn 80 % of the heading error
+    slow_max_pulse: 0.8
+    # single steps: every move is one short command; then the robot stands still and the camera measures where it
+    # is before the next command is chosen. A step walks at most 'fraction' of the remaining way (turns:
+    # turn_fraction of the angle), counting that the robot moves on for 'lag' s after the stop, so it does not
+    # shoot past the waypoint. If even the shortest step would overshoot: fine positioning (final goal).
+    step:
+      enabled: true
+      max_pulse: 0.5          # s longest walking step
+      max_turn_pulse: 0.6     # s longest turning step
+      fraction: 0.6
+      turn_fraction: 0.7
+      lag: 0.2                # s the robot keeps moving after a step
+    reference_offset_m: 0.05  # turning center (body) -> gripper; keep equal to localization.reference_offset_m
+    body_radius_m: 0.04       # soft check: steps are shortened so this zone around the marker stays off the field;
+                              # if the waypoint cannot be reached otherwise the robot walks on (no abort)
+    # WiFi link to the robot (the bridge publishes the round trip and the commands the robot confirmed).
+    # Round trips are mostly 0.15-0.4 s with peaks of several seconds; a step always lasts about one round trip.
+    link:
+      enabled: true
+      latency_topic: /bittle_01/latency
+      executed_topic: /bittle_01/executed
+      max_latency: 0.8        # s: no new step while the round trip is longer (the robot would walk too far)
+      fine_max_latency: 0.5   # s: same for the small fine-positioning steps
+      wait_timeout: 30.0      # s: give up waiting for a usable link
+      confirm_timeout: 8.0    # s: wait this long for the robot to confirm a move / the stop
+      stale_after: 2.0        # s without latency messages from a running bridge: link counts as down (wait)
+      # robot-timed pulses: the bridge sends "walk X ms, then stop" as one firmware task queue ('q'), the robot
+      # times the step itself. WiFi delays only the start, never the length of a step; a slow link is no reason
+      # to wait any more, only a link that is down (round trip above down_latency or bridge silent).
+      # false: old behaviour (move via cmd_vel, stop sent separately, max_latency gate).
+      robot_timed: true
+      down_latency: 5.0
+    # fine positioning at the final goal (navigator.precise_final): stand still, average the pose, then single small
+    # steps (crawl / back / turn on the spot) chosen by a 2-step look-ahead. What one step does is learned and saved.
+    fine:
+      tolerance_m: 0.01       # default target accuracy (navigator.precise_tolerance is sent with each goal)
+      settle_time: 0.6        # s to wait after a step before measuring
+      measure_time: 0.5       # s of poses averaged per measurement
+      min_samples: 5
+      max_steps: 15
+      patience: 4             # stop after this many steps without getting closer
+      min_gain_m: 0.002       # only step if that is expected to bring the gripper at least 2 mm closer
+      step_penalty_m: 0.002
+      min_pulse: 0.05         # shortest fine pulse (s)
+      field_weight: 2.0       # a step pushing the body zone 1 mm onto the field must gain 2 mm accuracy
+      max_pulse: 0.8
+      adapt_gain: 0.5
+      model_file: ~/.ros/petoi_fine_steps.json  # learned step model, '' = not saved
+      # first guesses; one step does rate * (pulse + lag). Replaced by the learned values from model_file
+      lag: 0.25               # s the robot keeps moving after the stop command
+      forward_rate: 0.025     # m/s crawling
+      backward_rate: 0.04     # m/s
+      turn_rate_deg: 30.0     # deg/s turning on the spot
 
 auto:
   # key 'a' in the visualization: blue stone = goal, red objects = obstacles
@@ -96,6 +187,10 @@ auto:
     obstacle_extra_m: 0.01   # grid nodes within object radius + this become obstacles
     robot_ignore_m: 0.05     # ignore blobs this close to the robot body
     reference_offset_m: 0.15 # keep equal to localization.reference_offset_m
+    exact_target: true       # drive to the measured stone centre, not to the nearest grid node
+    max_target_offset_m: 0.06  # stone farther than this from its node: drive to the node
+    stone_height_m: 0.0      # height of the stone's top face, for the parallax correction
+    camera_height_m: 0.0     # same value as localization.camera_height_m
     # HSV ranges (H 0..179); red has two because it wraps around 0
     red:
       low0: [0, 90, 60]
@@ -108,14 +203,23 @@ auto:
 
 navigator:
   ros__parameters:
-    loop_rate: 5.0
-    goal_tolerance: 0.03
+    # radius around the goal in which it counts as reached (gripper position, m). With precise_final the fine
+    # positioning steps until the gripper is inside; larger = faster, less exact.
+    goal_radius_m: 0.01
+    loop_rate: 10.0
+    goal_tolerance: 0.03     # normal approach hands over to the fine positioning here (at least goal_radius_m)
     waypoint_tolerance: 0.04
-    deviation_threshold: 0.06
-    pose_timeout: 0.5
+    deviation_threshold: 0.06   # m sideways off the planned line: check whether the way from here is still free
+    deviation_replan_m: 0.15    # m off: always replan (below: only if a line blocks the direct way to the waypoint)
+    pose_timeout: 1.0  # no valid pose for this long = lost (single missed frames are tolerated)
     localization_lost_abort_after: 15.0
     max_replans: 20
     service_timeout: 3.0
+    precise_final: true      # fine-position the gripper at the final goal
+    face_goal_between_steps: true  # after every intermediate waypoint: turn to the goal and plan again from there
+    max_steps: 40            # at most this many of these steps per goal
+    status_period: 2.0       # s between '[status]' lines while a goal runs
+    stall_warning: 20.0      # s without progress: the status line becomes a warning '-> NO PROGRESS'
 
 visualization:
   ros__parameters:

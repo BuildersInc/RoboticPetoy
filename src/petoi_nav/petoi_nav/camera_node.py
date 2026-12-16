@@ -16,6 +16,9 @@ class CameraNode(Node):
         self.fps = self.declare_parameter('fps', 30.0).value
         self.fourcc = self.declare_parameter('fourcc', 'MJPG').value
         self.frame_id = self.declare_parameter('frame_id', 'camera').value
+        # autofocus keeps refocusing and blurs the marker for several frames each time: fixed focus instead
+        self.autofocus = self.declare_parameter('autofocus', False).value
+        self.focus = self.declare_parameter('focus', -1).value  # manual focus value, -1 = leave as it is
         self.publisher = self.create_publisher(Image, 'camera/image_raw', qos_profile_sensor_data)
         self.capture = None
         self.failures = 0
@@ -23,7 +26,8 @@ class CameraNode(Node):
 
     def open(self):
         device = int(self.device) if str(self.device).isdigit() else self.device
-        capture = cv2.VideoCapture(device, cv2.CAP_V4L2) if isinstance(device, int) else cv2.VideoCapture(device)
+        v4l2 = isinstance(device, int) or str(device).startswith('/dev/')
+        capture = cv2.VideoCapture(device, cv2.CAP_V4L2) if v4l2 else cv2.VideoCapture(device)
         if not capture.isOpened():
             capture.release()
             return None
@@ -33,6 +37,11 @@ class CameraNode(Node):
         capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
         capture.set(cv2.CAP_PROP_FPS, self.fps)
         capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        capture.set(cv2.CAP_PROP_AUTOFOCUS, 1 if self.autofocus else 0)
+        if not self.autofocus and self.focus >= 0:
+            capture.set(cv2.CAP_PROP_FOCUS, self.focus)
+        self.get_logger().info(
+            f'focus: {"auto" if capture.get(cv2.CAP_PROP_AUTOFOCUS) else "fixed"} {capture.get(cv2.CAP_PROP_FOCUS):.0f}')
         self.get_logger().info(
             f'camera {self.device} opened: {int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))}x'
             f'{int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))} @ {capture.get(cv2.CAP_PROP_FPS):.0f} fps')

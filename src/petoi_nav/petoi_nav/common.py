@@ -18,7 +18,6 @@ def declare_field_parameters(node):
 
 
 def declare_grid_parameters(node):
-    """(targets, cell_size_m); declared once per node, safe to call repeatedly."""
     def get(name, default):
         if not node.has_parameter(name):
             node.declare_parameter(name, default)

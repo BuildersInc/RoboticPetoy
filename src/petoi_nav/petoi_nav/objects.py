@@ -1,8 +1,3 @@
-"""Colour detection of objects lying on the field (red obstacles, blue target stone).
-
-The camera image is warped into a metric top view of the field plus a small border, so the detection only
-looks at the field (no reflections, no objects elsewhere in the room) and sizes are in metres.
-"""
 from dataclasses import dataclass
 
 import cv2
@@ -26,11 +21,6 @@ class DetectedObject:
 
 def detect_objects(image_bgr, model, colors=None, border_m=0.02, px_per_m=1500.0, min_area_m2=0.00008,
                    ignore=()):
-    """Returns the coloured blobs on the field, largest first.
-
-    ignore: list of ((x1, y1), (x2, y2), distance) segments; blobs whose centre is closer are dropped
-    (used for the robot body, which must not be mistaken for an object).
-    """
     colors = colors or DEFAULT_COLORS
     b, s = border_m, px_per_m
     size = (int((model.width_m + 2 * b) * s), int((model.height_m + 2 * b) * s))
@@ -66,7 +56,6 @@ def _distance_to_segment(p, a, b):
 
 
 def nodes_covered(lattice, obj, extra_m=0.01):
-    """Grid nodes an object blocks: all nodes within its radius (+ extra), at least the nearest one."""
     nodes = {lattice.from_world(obj.x, obj.y)}
     reach = obj.radius_m + extra_m
     for row in range(lattice.rows):
