@@ -65,7 +65,10 @@ class CalibrationNode(Node):
 
     def on_calibrate(self, request, response):
         response.success, response.message = self.calibrate('load' if request.method == 'load' else 'manual')
-        (self.get_logger().info if response.success else self.get_logger().warning)(response.message)
+        if response.success:
+            self.get_logger().info(response.message)
+        else:
+            self.get_logger().warning(response.message)
         return response
 
     def publish(self):

@@ -17,7 +17,7 @@ from std_msgs.msg import Float32, String
 
 
 # Hier die Einstellungen für deinen Roboter anpassen, danach Skript neu starten.
-ROBOT_IP = '172.30.36.211'  # Beispiel: durch die IP deines Roboters ersetzen
+ROBOT_IP = '172.30.36.228'  # Beispiel: durch die IP deines Roboters ersetzen
 PORT = 81
 TOPIC = '/bittle_01/cmd_vel'  # Muss zum Topic der Tastatursteuerung passen
 COMMAND_TIMEOUT = 1.0  # Sekunden ohne Tasteneingabe bis zum Stehbefehl
@@ -45,7 +45,11 @@ EXECUTED_TOPIC = '/bittle_01/executed'  # std_msgs/String: Befehl, den der Robot
 # Das WLAN verzögert nur noch den Start, die Dauer bleibt exakt. Nachricht: "x yaw sekunden" (wie cmd_vel).
 PULSE_TOPIC = '/bittle_01/pulse'
 PULSE_SEPARATOR = '>'    # Ende eines Queue-Eintrags (ältere Firmware: '~')
-PULSE_MAX_AGE = 3.0      # ein Puls, der so lange nicht gesendet werden konnte, wird verworfen (wäre veraltet)
+PULSE_MAX_AGE = 3.0
+# Einzelne Skills (z. B. Greifer: kGreifen / kAblegen) unverändert an den Roboter senden. Bestätigung auf
+# EXECUTED_TOPIC mit dem Skill-Namen, Ablehnung als 'error:<skill>'. Danach wird kein automatischer Stopp gesendet.
+SKILL_TOPIC = '/bittle_01/skill'
+SKILL_TIMEOUT = 20.0     # s, so lange darf ein Skill bis zur Bestätigung dauern      # ein Puls, der so lange nicht gesendet werden konnte, wird verworfen (wäre veraltet)
 
 
 def motion_command(x, yaw):
@@ -89,6 +93,9 @@ class PetoiSubscriber(Node):
         self.create_subscription(String, PULSE_TOPIC, self.receive_pulse, 10)
         self.pulse_request = None  # (skill, milliseconds, time requested)
         self.pulse_started = None  # (skill, robot start time, robot stop time) of the running pulse
+        self.create_subscription(String, SKILL_TOPIC, self.receive_skill, 10)
+        self.skill_request = None  # (command, time requested)
+        self.pending_skill = False
         self.latency_pub = self.create_publisher(Float32, LATENCY_TOPIC, 10)
         self.executed_pub = self.create_publisher(String, EXECUTED_TOPIC, 10)
         self.ping_rtt = None          # last ping round trip (s)
@@ -147,6 +154,11 @@ class PetoiSubscriber(Node):
             return
         self.pulse_request = (skill, int(round(seconds * 1000)), time.monotonic())
 
+    def receive_skill(self, msg):
+        command = msg.data.strip()
+        if command:
+            self.skill_request = (command, time.monotonic())
+
     def pulse_text(self, skill, ms):
         # 'q' + entries "<token><command>:<delay ms><separator>": move for ms, then stand up (stop)
         return f'q{skill}:{ms}{PULSE_SEPARATOR}kup:0{PULSE_SEPARATOR}'
@@ -181,6 +193,12 @@ class PetoiSubscriber(Node):
         now = time.monotonic()
         desired = self.desired if now - self.last_input < self.timeout else 'kup'
         if self.dry_run:
+            if self.skill_request:
+                command, _ = self.skill_request
+                self.skill_request = None
+                self.get_logger().info(f'Skill: {command}')
+                self.executed_pub.publish(String(data=command))
+                self.last_sent = 'kup'
             if self.pulse_request:
                 skill, ms, _ = self.pulse_request
                 self.pulse_request = None
@@ -211,6 +229,8 @@ class PetoiSubscriber(Node):
                 self.queued = None
                 self.pulse_request = None
                 self.pulse_started = None
+                self.skill_request = None
+                self.pending_skill = False
                 desired = 'kup'
                 self.get_logger().info('Connected; waiting for fresh cmd_vel')
             for _ in range(10):
@@ -221,24 +241,48 @@ class PetoiSubscriber(Node):
                 if not raw:
                     raise ConnectionError('WebSocket closed')
                 reply = json.loads(raw)
+                if (reply.get('type') == 'error' or reply.get('status') == 'error') and self.pending_skill and \
+                        self.pending and reply.get('taskId') in (None, self.pending[0]):
+                    # a rejected skill is no reason to reconnect: report it and go on
+                    self.get_logger().error(f'robot rejected {self.pending[1]}: {reply}')
+                    self.executed_pub.publish(String(data=f'error:{self.pending[1]}'))
+                    self.pending, self.pending_skill, self.last_sent = None, False, 'kup'
+                    continue
                 if reply.get('type') == 'error' or reply.get('status') == 'error':
                     raise RuntimeError(f'Petoi rejected command: {reply}')
                 if not self.pending or reply.get('taskId') != self.pending[0]:
                     continue
                 if self.pending[3] is not None and reply.get('status') in ('running', 'completed'):
                     self.pulse_start(time.monotonic())
+                if reply.get('status') == 'completed' and self.pending_skill:
+                    # the skill ends in its own posture: no automatic stop afterwards
+                    self.executed_pub.publish(String(data=self.pending[1]))
+                    self.get_logger().info(f'robot executed {self.pending[1]}')
+                    self.pending, self.pending_skill, self.last_sent = None, False, 'kup'
+                    continue
                 if reply.get('status') == 'completed':
                     if not self.pending[1].startswith('q'):
                         self.last_sent = self.pending[1]
                         self.executed_pub.publish(String(data=self.pending[1]))
                     self.pending = None
             limit = COMPLETION_TIMEOUT + (30.0 if self.pending and self.pending[1].startswith('q') else 0.0)
+            if self.pending_skill:
+                limit = SKILL_TIMEOUT
             if self.pending and now - self.pending[2] > limit:
                 raise TimeoutError('No command completion from Petoi')
             if now - self.heartbeat > 10:
                 self.socket.send(json.dumps({'type': 'heartbeat'}))
                 self.heartbeat = now
             if self.pulse_running(now):
+                return
+            if self.pending is None and self.skill_request:
+                command, requested = self.skill_request
+                self.skill_request = None
+                self.get_logger().info(f'sending skill {command}')
+                self.send_command(command)
+                self.pending_skill = True
+                self.queued = None
+                self.last_input = 0.0  # no old cmd_vel after the skill
                 return
             if self.pending is None and self.pulse_request:
                 skill, ms, requested = self.pulse_request

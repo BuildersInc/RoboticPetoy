@@ -9,6 +9,7 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.node import Node
 from std_msgs.msg import Empty
+from std_srvs.srv import Trigger
 
 from petoi_nav.common import LATCHED, declare_lattice, run
 from petoi_nav.grid import OBSTACLE, corner_cells, crosses_any, walls_from_flat
@@ -85,6 +86,10 @@ class NavigatorNode(Node):
         self.status_pub = self.create_publisher(NavigationStatus, 'navigation/status', 10)
         self.path_pub = self.create_publisher(Path, 'navigation/path', LATCHED)
         self.planner = self.create_client(PlanPath, 'planner/plan', callback_group=self.group)
+        # at the goal: pick a stone up, or put the held one down (gripper node decides from what it holds)
+        self.gripper_at_goal = p('gripper_at_goal', True)
+        self.gripper_timeout = p('gripper_timeout', 20.0)
+        self.gripper = self.create_client(Trigger, 'gripper/at_goal', callback_group=self.group)
         self.motion = ActionClient(self, MoveToWaypoint, 'motion/move_to_waypoint', callback_group=self.group)
         self.self_client = ActionClient(self, NavigateToCell, 'navigation/navigate_to_cell', callback_group=self.group)
         self.server = ActionServer(self, NavigateToCell, 'navigation/navigate_to_cell', self.execute,
@@ -273,6 +278,9 @@ class NavigatorNode(Node):
         finally:
             self.cancel_motion(motion)
             self.beat_info = None
+        if result.success and self.gripper_at_goal and self.active_id is token \
+                and not goal_handle.is_cancel_requested:
+            result.message += '; ' + self.use_gripper()
         if self.active_id is token:
             self.active_id = None
             self.set_status('succeeded' if result.success else 'failed', goal=False, message=result.message)
@@ -288,6 +296,22 @@ class NavigatorNode(Node):
             goal_handle.abort()
         self.get_logger().info(f'navigation to {goal}: {result.message}')
         return result
+
+    def use_gripper(self):
+        """Pick up or put down at the goal. The navigation counts as successful either way."""
+        if not self.gripper.service_is_ready():
+            self.get_logger().warning('gripper node not running: nothing picked up or put down')
+            return 'gripper not available'
+        self.set_status('gripping', message='at the goal: gripper')
+        response = self.wait(self.gripper.call_async(Trigger.Request()), self.gripper_timeout)
+        if response is None:
+            self.get_logger().warning('gripper did not answer')
+            return 'gripper did not answer'
+        if response.success:
+            self.get_logger().info(f'gripper: {response.message}')
+        else:
+            self.get_logger().warning(f'gripper: {response.message}')
+        return f'gripper: {response.message}'
 
     def cancel_motion(self, motion):
         handle = motion['handle']
