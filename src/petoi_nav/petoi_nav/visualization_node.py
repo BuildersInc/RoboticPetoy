@@ -12,7 +12,8 @@ from std_srvs.srv import Trigger
 
 from petoi_nav.common import LATCHED, declare_grid_parameters, run
 from petoi_nav.field import Lattice, has_display, model_from_msg
-from petoi_nav.grid import FREE, GOAL, OBSTACLE, ROBOT, walls_from_flat
+from petoi_nav.grid import FREE, GOAL, OBSTACLE, ROBOT, plan, wall_checker, walls_from_flat
+from petoi_nav.objects import detect_objects, nodes_covered
 from petoi_nav.image_conv import from_msg, to_msg
 from petoi_nav_interfaces.msg import FieldCalibration, GridCell, GridState, NavigationStatus, RobotPose2D
 from petoi_nav_interfaces.srv import Calibrate, SetCellState, SetFront, SetRobotPosition, SetWalls
@@ -39,6 +40,7 @@ class VisualizationNode(Node):
         self.front_mode = False     # 'f': the next left click marks where the robot's front is
         self.position_mode = False  # 'p': the next left click marks where the robot is (when it was lost)
         self.notice = ('', 0.0)     # short feedback text and the time until it is shown
+        self.check = None           # 'v': path check result {ok, text, blue} (blue = detected blue stones)
         self.publisher = self.create_publisher(Image, 'visualization/image', qos_profile_sensor_data)
         self.goal_pub = self.create_publisher(GridCell, 'navigation/goal', 10)
         self.cancel_pub = self.create_publisher(Empty, 'navigation/cancel', 10)
@@ -127,6 +129,15 @@ class VisualizationNode(Node):
                 cv2.line(canvas, tuple(start), tuple(end), (0, 0, 255), 2, cv2.LINE_AA)
         if len(self.path) > 1:
             cv2.polylines(canvas, [to_px(self.path).astype(np.int32)], False, (255, 0, 255), 2, cv2.LINE_AA)
+        if self.check is not None and self.check['ok'] and len(self.check['path']) > 1:
+            cv2.polylines(canvas, [to_px(self.check['path']).astype(np.int32)], False, (0, 255, 0), 3, cv2.LINE_AA)
+        if self.check is not None and self.check['ok'] is False:
+            # path check failed: mark the blue stones that block the way
+            angles = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+            for obj in self.check['blue']:
+                ring = to_px(np.column_stack([obj.x + (obj.radius_m + 0.01) * np.cos(angles),
+                                              obj.y + (obj.radius_m + 0.01) * np.sin(angles)])).astype(np.int32)
+                cv2.polylines(canvas, [ring], True, (255, 0, 255), 3, cv2.LINE_AA)
         if self.status is not None and self.status.has_goal:
             u, v = to_px([lattice.to_world(self.status.goal.row, self.status.goal.col)])[0].astype(int)
             cv2.drawMarker(canvas, (u, v), (0, 255, 0), cv2.MARKER_STAR, 25, 2)
@@ -160,6 +171,8 @@ class VisualizationNode(Node):
             lines.append('robot: NOT LOCALIZED  (p: click where the robot is)')
         if self.status is not None:
             lines.append(f'navigation: {self.status.state} {self.status.message}'.strip())
+        if self.check is not None:
+            lines.append(self.check['text'])
         if self.notice[0] and time.monotonic() < self.notice[1]:
             lines.append(self.notice[0])
         if self.position_mode:
@@ -170,7 +183,7 @@ class VisualizationNode(Node):
             lines.append('LINE MODE  L-click: 2 points = line  R-click: delete nearest line  x: delete all'
                          '  Esc: abort point  l: leave')
         else:
-            lines.append('L-click: goal  R-click: obstacle  l: draw lines  f: set front  p: robot position  a: auto (blue stone)  m: calibrate  c: cancel')
+            lines.append('L-click: goal  R-click: obstacle  l: draw lines  f: set front  p: robot position  a: auto (blue stone)  v: path check  m: calibrate  c: cancel')
         return lines
 
     def render(self):
@@ -199,10 +212,22 @@ class VisualizationNode(Node):
         for i, line in enumerate(self.info_lines()):
             cv2.putText(canvas, line, (10, 25 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4)
             cv2.putText(canvas, line, (10, 25 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+        if self.check is not None:
+            self.draw_verdict(canvas)
         self.publisher.publish(to_msg(canvas, self.stamp, 'camera'))
         if self.show_window:
             cv2.imshow(self.window, canvas)
             self.on_key(cv2.waitKey(1) & 0xFF)
+
+    def draw_verdict(self, canvas):
+        """Großes farbiges Banner unten links: SOLVABLE / NOT SOLVABLE / CHECK NOT POSSIBLE"""
+        colors = {True: (0, 160, 0), False: (0, 0, 200), None: (110, 110, 110)}
+        text = self.check['verdict']
+        font, scale, thick = cv2.FONT_HERSHEY_SIMPLEX, 1.4, 3
+        (w, h), base = cv2.getTextSize(text, font, scale, thick)
+        x, y = 10, canvas.shape[0] - 15
+        cv2.rectangle(canvas, (x - 8, y - h - 12), (x + w + 8, y + base + 8), colors[self.check['ok']], -1)
+        cv2.putText(canvas, text, (x, y), font, scale, (255, 255, 255), thick, cv2.LINE_AA)
 
     def click_to_world(self, x, y):
         if self.model is None:
@@ -267,6 +292,46 @@ class VisualizationNode(Node):
         future.add_done_callback(lambda f: self.show_notice(
             f'auto: {f.result().message}' if f.result() is not None else 'auto: no answer', 10.0))
 
+    def path_check(self):
+        """'v': can the robot reach the current goal over free nodes? Blue stones block like red obstacles."""
+        def fail(text):
+            self.check = dict(ok=None, verdict='CHECK NOT POSSIBLE', text=text, blue=[], path=[])
+            self.get_logger().info(text)
+        if self.frame is None or self.model is None or self.lattice is None:
+            return fail('path check: no camera image / field not calibrated')
+        if self.grid is None or self.grid.shape != self.lattice.shape:
+            return fail('path check: grid not available')
+        if self.pose is None or not self.pose.valid:
+            return fail('path check: robot not localized (p: click where the robot is)')
+        if self.status is None or not self.status.has_goal:
+            return fail('path check: set a goal first (L-click)')
+        # blue and red stones block (same as the auto detection); only objects ON the field count,
+        # from_world() would clamp an object outside the field onto an edge node
+        margin = 0.5 * min(self.lattice.cell_width, self.lattice.cell_height)
+        blockers = [o for o in detect_objects(self.frame, self.model) if o.color in ('blue', 'red')
+                    and -margin <= o.x <= self.model.width_m + margin and -margin <= o.y <= self.model.height_m + margin]
+        blue = blockers
+        blocked = self.grid == OBSTACLE
+        for obj in blue:
+            for row, col in nodes_covered(self.lattice, obj):
+                blocked[row, col] = True
+        start = self.lattice.from_world(self.pose.x, self.pose.y)
+        goal = (self.status.goal.row, self.status.goal.col)
+        if blocked[start]:
+            return fail('path check: robot stands on a blocked node (stone / obstacle)')
+        # drawn lines ('l') must not be crossed, same rule as the planner
+        edge_blocked = wall_checker(self.walls, self.lattice.to_world, 0.02, start)
+        path, message = plan(blocked, start, self.pose.theta, goal, allow_diagonal=True, turn_cost=0.5,
+                             edge_blocked=edge_blocked)
+        if path is not None:
+            text = f'path check: SOLVABLE ({len(path)} nodes, {len(blue)} stone(s) as obstacles)'
+            world = [self.lattice.to_world(r, c) for r, c in path]
+            self.check = dict(ok=True, verdict='SOLVABLE', text=text, blue=blue, path=world)
+        else:
+            text = f'path check: NOT SOLVABLE ({message}), {len(blue)} stone(s) marked'
+            self.check = dict(ok=False, verdict='NOT SOLVABLE', text=text, blue=blue, path=[])
+        self.get_logger().info(text)
+
     def set_position(self, world):
         if not self.position_client.service_is_ready():
             self.show_notice('position: localization service not available')
@@ -324,6 +389,8 @@ class VisualizationNode(Node):
             self.front_mode, self.line_mode, self.line_start, self.position_mode = not self.front_mode, False, None, False
         elif key == ord('p'):
             self.position_mode, self.line_mode, self.line_start, self.front_mode = not self.position_mode, False, None, False
+        elif key == ord('v'):
+            self.path_check()
         elif key == ord('x') and self.line_mode:
             self.walls_client.call_async(SetWalls.Request(action='clear'))
         elif key == 27:

@@ -1,5 +1,3 @@
-import json
-import os
 import threading
 import time
 from collections import deque
@@ -22,8 +20,7 @@ class GripperNode(Node):
         # without confirmation (no bridge, or the skill does not exist yet): keep the state (False) or assume the
         # skill worked anyway (True)
         self.assume_done = p('assume_done_without_confirmation', False)
-        self.state_file = os.path.expanduser(p('state_file', '~/.ros/petoi_gripper.json'))
-        self.holding = self.load()
+        self.holding = False  # only kept while the node runs: every start begins with an empty gripper
         self.lock = threading.Lock()
         self.executed = deque(maxlen=50)  # (monotonic time, command) confirmed by the robot
         group = ReentrantCallbackGroup()
@@ -40,24 +37,8 @@ class GripperNode(Node):
         self.get_logger().info(f'gripper {"holds a stone" if self.holding else "is empty"} '
                                f'(grab: {self.grab_command}, release: {self.release_command})')
 
-    def load(self):
-        try:
-            with open(self.state_file) as f:
-                return bool(json.load(f).get('holding', False))
-        except (OSError, ValueError):
-            return False
-
-    def save(self):
-        try:
-            os.makedirs(os.path.dirname(self.state_file), exist_ok=True)
-            with open(self.state_file, 'w') as f:
-                json.dump({'holding': self.holding}, f)
-        except OSError as exc:
-            self.get_logger().warning(f'could not save the gripper state: {exc}')
-
     def set_holding(self, holding):
         self.holding = holding
-        self.save()
         self.publish()
 
     def publish(self):

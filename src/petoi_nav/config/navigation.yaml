@@ -226,7 +226,7 @@ navigator:
 gripper:
   ros__parameters:
     # at the goal (navigator.gripper_at_goal): empty -> grab_command (pick the stone up), holding -> release_command
-    # (put it down). Remembers whether a stone is held (state_file, survives restarts); correct it by hand with
+    # (put it down). Remembers whether a stone is held while it runs (starts empty); correct it by hand with
     #   ros2 service call /gripper/set_holding std_srvs/srv/SetBool "{data: false}"
     grab_command: kgreifen
     release_command: kablegen
@@ -234,7 +234,6 @@ gripper:
     executed_topic: /bittle_01/executed
     confirm_timeout: 15.0                    # s to wait for the robot to confirm the skill
     assume_done_without_confirmation: false  # true: change the state even without confirmation
-    state_file: ~/.ros/petoi_gripper.json
 
 visualization:
   ros__parameters:

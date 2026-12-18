@@ -17,7 +17,7 @@ from std_msgs.msg import Float32, String
 
 
 # Hier die Einstellungen für deinen Roboter anpassen, danach Skript neu starten.
-ROBOT_IP = '172.30.36.228'  # Beispiel: durch die IP deines Roboters ersetzen
+ROBOT_IP = '172.30.36.80'  # Beispiel: durch die IP deines Roboters ersetzen
 PORT = 81
 TOPIC = '/bittle_01/cmd_vel'  # Muss zum Topic der Tastatursteuerung passen
 COMMAND_TIMEOUT = 1.0  # Sekunden ohne Tasteneingabe bis zum Stehbefehl
