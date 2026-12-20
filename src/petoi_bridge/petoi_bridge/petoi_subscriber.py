@@ -16,11 +16,10 @@ from rclpy.node import Node
 from std_msgs.msg import Float32, String
 
 
-# Hier die Einstellungen für deinen Roboter anpassen, danach Skript neu starten.
-ROBOT_IP = '172.30.36.80'  # Beispiel: durch die IP deines Roboters ersetzen
+ROBOT_IP = '172.30.36.80'
 PORT = 81
-TOPIC = '/bittle_01/cmd_vel'  # Muss zum Topic der Tastatursteuerung passen
-COMMAND_TIMEOUT = 1.0  # Sekunden ohne Tasteneingabe bis zum Stehbefehl
+TOPIC = '/bittle_01/cmd_vel'
+COMMAND_TIMEOUT = 1.0
 DRY_RUN = False  # True: Befehle nur anzeigen, keine Verbindung zum Roboter
 # Drehen ohne Vorwärtsanteil: auf der Stelle trippelnd drehen (vt = stepping) statt im Bogen laufen (wk).
 TURN_IN_PLACE_LEFT = 'kvtL'
@@ -49,7 +48,7 @@ PULSE_MAX_AGE = 3.0
 # Einzelne Skills (z. B. Greifer: kGreifen / kAblegen) unverändert an den Roboter senden. Bestätigung auf
 # EXECUTED_TOPIC mit dem Skill-Namen, Ablehnung als 'error:<skill>'. Danach wird kein automatischer Stopp gesendet.
 SKILL_TOPIC = '/bittle_01/skill'
-SKILL_TIMEOUT = 20.0     # s, so lange darf ein Skill bis zur Bestätigung dauern      # ein Puls, der so lange nicht gesendet werden konnte, wird verworfen (wäre veraltet)
+SKILL_TIMEOUT = 20.0     # s, so lange darf ein Skill bis zur Bestätigung dauern
 
 
 def motion_command(x, yaw):

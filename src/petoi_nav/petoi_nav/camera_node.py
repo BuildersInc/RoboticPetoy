@@ -16,7 +16,6 @@ class CameraNode(Node):
         self.fps = self.declare_parameter('fps', 30.0).value
         self.fourcc = self.declare_parameter('fourcc', 'MJPG').value
         self.frame_id = self.declare_parameter('frame_id', 'camera').value
-        # autofocus keeps refocusing and blurs the marker for several frames each time: fixed focus instead
         self.autofocus = self.declare_parameter('autofocus', False).value
         self.focus = self.declare_parameter('focus', -1).value  # manual focus value, -1 = leave as it is
         self.publisher = self.create_publisher(Image, 'camera/image_raw', qos_profile_sensor_data)

@@ -95,9 +95,8 @@ class NavigatorNode(Node):
         self.server = ActionServer(self, NavigateToCell, 'navigation/navigate_to_cell', self.execute,
                                    cancel_callback=lambda _: CancelResponse.ACCEPT, callback_group=self.group)
         self.create_timer(0.5, self.publish_status, callback_group=self.group)
-        # heartbeat: what the navigation is doing, logged regularly while a goal runs
         self.beat_info = None  # dict while a goal is active
-        self.stall_warning = p('stall_warning', 20.0)  # s without progress: logged as a warning
+        self.stall_warning = p('stall_warning', 20.0)
         self.create_timer(p('status_period', 2.0), self.log_status, callback_group=self.group)
 
     def on_pose(self, msg):

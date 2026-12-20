@@ -21,15 +21,15 @@ class AutoNode(Node):
     def __init__(self):
         super().__init__('auto')
         p = lambda name, value: self.declare_parameter(name, value).value
-        self.border = p('border_m', 0.02)                 # also look this far outside the field edge
-        self.min_area = p('min_area_m2', 0.00008)         # smaller blobs are noise (0.8 cm²)
-        self.obstacle_extra = p('obstacle_extra_m', 0.01)  # nodes within object radius + this are blocked
-        self.robot_ignore = p('robot_ignore_m', 0.05)     # ignore blobs this close to the robot body
+        self.border = p('border_m', 0.02)
+        self.min_area = p('min_area_m2', 0.00008)
+        self.obstacle_extra = p('obstacle_extra_m', 0.01)
+        self.robot_ignore = p('robot_ignore_m', 0.05)
         self.reference_offset = p('reference_offset_m', 0.15)
         # drive the gripper to the measured stone centre instead of the nearest grid node
         self.exact_target = p('exact_target', True)
-        self.max_target_offset = p('max_target_offset_m', 0.06)  # farther from its node: use the node
-        self.stone_height = p('stone_height_m', 0.0)   # top face of the stone above the field (parallax)
+        self.max_target_offset = p('max_target_offset_m', 0.06)
+        self.stone_height = p('stone_height_m', 0.0)
         self.camera_height = p('camera_height_m', 0.0)
         self.colors = {name: [(tuple(p(f'{name}.low{i}', list(low))), tuple(p(f'{name}.high{i}', list(high))))
                               for i, (low, high) in enumerate(ranges)]

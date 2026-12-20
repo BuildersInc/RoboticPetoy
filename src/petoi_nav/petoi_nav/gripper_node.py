@@ -16,9 +16,7 @@ class GripperNode(Node):
         p = lambda name, value: self.declare_parameter(name, value).value
         self.grab_command = p('grab_command', 'kGreifen')
         self.release_command = p('release_command', 'kAblegen')
-        self.confirm_timeout = p('confirm_timeout', 15.0)  # s to wait for the robot to confirm the skill
-        # without confirmation (no bridge, or the skill does not exist yet): keep the state (False) or assume the
-        # skill worked anyway (True)
+        self.confirm_timeout = p('confirm_timeout', 15.0)
         self.assume_done = p('assume_done_without_confirmation', False)
         self.holding = False  # only kept while the node runs: every start begins with an empty gripper
         self.lock = threading.Lock()

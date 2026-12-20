@@ -34,7 +34,7 @@ class MotionControllerNode(Node):
         self.settle_time = p('settle_time', 0.4)
         self.position_tolerance = p('position_tolerance', 0.03)
         self.heading_tolerance = math.radians(p('heading_tolerance_deg', 25.0))
-        self.face_tolerance = math.radians(p('face_tolerance_deg', 10.0))  # turn_only goals: front to the point
+        self.face_tolerance = math.radians(p('face_tolerance_deg', 10.0))
         self.forward_speed = p('forward_speed', 0.05)
         self.turn_rate = math.radians(p('turn_rate_deg', 30.0))
         self.min_pulse = p('min_pulse', 0.3)
@@ -48,7 +48,7 @@ class MotionControllerNode(Node):
         self.backward_distance = p('backward_distance', 0.05)
         # close to the waypoint: slower gait (crawl) and only part of the remaining way per step, then measure again
         self.slow_distance = p('slow_distance_m', 0.08)
-        self.slow_forward_speed = p('slow_forward_speed', 0.025)  # initial estimate, adapted like forward_speed
+        self.slow_forward_speed = p('slow_forward_speed', 0.025)
         self.slow_step_fraction = p('slow_step_fraction', 0.7)
         self.slow_turn_fraction = p('slow_turn_fraction', 0.8)
         self.slow_max_pulse = p('slow_max_pulse', 0.8)
@@ -70,15 +70,14 @@ class MotionControllerNode(Node):
         # fine positioning of precise (final) goals: averaged measurements while standing still and single small
         # steps whose effect is learned, so that the gripper lands repeatably on the goal
         self.precise_tolerance = p('fine.tolerance_m', 0.01)
-        self.fine_settle = p('fine.settle_time', 0.6)        # wait after a step until the robot stands still
-        self.fine_measure = p('fine.measure_time', 0.5)      # then average the pose over this time
+        self.fine_settle = p('fine.settle_time', 0.6)
+        self.fine_measure = p('fine.measure_time', 0.5)
         self.fine_min_samples = p('fine.min_samples', 5)
         self.fine_max_steps = p('fine.max_steps', 15)
-        self.fine_patience = p('fine.patience', 4)           # stop after this many steps without a new best
-        self.fine_min_gain = p('fine.min_gain_m', 0.002)     # a step must be expected to gain at least this
-        self.fine_step_penalty = p('fine.step_penalty_m', 0.002)  # cost of a second step in the look-ahead
+        self.fine_patience = p('fine.patience', 4)
+        self.fine_min_gain = p('fine.min_gain_m', 0.002)
+        self.fine_step_penalty = p('fine.step_penalty_m', 0.002)
         self.fine_min_pulse = p('fine.min_pulse', 0.05)
-        # a fine step that pushes the body zone 1 mm further onto the field must gain this many mm of accuracy
         self.fine_field_weight = p('fine.field_weight', 2.0)
         self.fine_max_pulse = p('fine.max_pulse', 0.8)
         self.fine_gain = p('fine.adapt_gain', 0.5)
@@ -97,15 +96,15 @@ class MotionControllerNode(Node):
         # WiFi link to the robot (measured by the bridge): wait while it is slow, wait until the robot confirmed
         # the stop before measuring, and learn from the time the robot really walked
         self.link_enabled = p('link.enabled', True)
-        self.max_latency = p('link.max_latency', 0.8)        # s round trip: above this no new step is started
+        self.max_latency = p('link.max_latency', 0.8)
         self.fine_max_latency = p('link.fine_max_latency', 0.5)  # stricter for fine steps (shortest step ~ latency)
-        self.link_wait = p('link.wait_timeout', 30.0)         # give up waiting for a usable link after this
-        self.confirm_timeout = p('link.confirm_timeout', 8.0)  # wait this long for the robot to confirm a command
-        self.link_stale = p('link.stale_after', 2.0)          # no latency message for this long: no link info
+        self.link_wait = p('link.wait_timeout', 30.0)
+        self.confirm_timeout = p('link.confirm_timeout', 8.0)
+        self.link_stale = p('link.stale_after', 2.0)
         # robot-timed pulses: the robot walks the duration itself and stops by itself (firmware task queue), so the
         # WiFi only delays the start. Then a slow link does not matter, only a broken one (waits only while down).
         self.robot_timed = p('link.robot_timed', True)
-        self.down_latency = p('link.down_latency', 5.0)       # s round trip: link counts as down
+        self.down_latency = p('link.down_latency', 5.0)
         self.latency, self.latency_time = None, 0.0
         self.executed = deque(maxlen=50)  # (monotonic time, bridge command) confirmed by the robot
         self.pulse_end = 0.0              # when the robot stopped (stop confirmed), or the stop was sent
@@ -115,10 +114,9 @@ class MotionControllerNode(Node):
                                  lambda m: self.executed.append((time.monotonic(), m.data)), 10)
         self.final = None
         self.samples = deque(maxlen=200)  # (monotonic time, x, y, theta) of valid poses
-        # heartbeat: what the controller is doing right now, logged regularly while it works
         self.activity, self.activity_since, self.goal_text = 'idle', time.monotonic(), ''
-        self.status_period = p('status_period', 2.0)   # s between status lines while a goal runs
-        self.stall_warning = p('stall_warning', 15.0)  # s in the same state: logged as a warning
+        self.status_period = p('status_period', 2.0)
+        self.stall_warning = p('stall_warning', 15.0)
 
         self.group = ReentrantCallbackGroup()
         self.create_timer(self.status_period, self.log_status, callback_group=self.group)
@@ -177,7 +175,7 @@ class MotionControllerNode(Node):
         self.latency, self.latency_time = float(msg.data), time.monotonic()
 
     def link_active(self):
-        """The bridge reports the link (once it sent anything; without a bridge the old behaviour is used)."""
+        """True once the bridge has reported the link."""
         return self.link_enabled and self.latency is not None
 
     def current_latency(self):
@@ -659,7 +657,6 @@ class MotionControllerNode(Node):
         except OSError as exc:
             self.get_logger().warning(f'cannot save {self.fine_model_file}: {exc}')
 
-    # ---------------------------------------------------------------- body zone
 
     def turn_to(self, goal_handle):
         """Turn on the spot until the front (body -> gripper) points to the goal point."""

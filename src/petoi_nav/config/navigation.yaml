@@ -15,9 +15,7 @@ camera:
     height: 720
     fps: 60.0
     fourcc: MJPG
-    # The autofocus kept refocusing and blurred the marker for several frames each time (main reason for lost
-    # localization). Fixed focus: 345 was sharpest for the field and the robot (Anker C200: 300..650, marker
-    # detected from 310 to 390). Refocus after moving the camera.
+    # fixed focus (Anker C200: 300..650); adjust after moving the camera
     autofocus: false
     focus: 345
 
@@ -36,9 +34,7 @@ localization:
     heading_offset_deg: 0.0  # overridden by heading_file once the front was set in the visualization ('f')
     heading_file: ~/.ros/petoi_heading_offset.json
     reference_offset_m: 0.15  # robot position = gripper, 15 cm in front of the marker center
-    # parallax: the marker sits on the robot's back, the camera sees it shifted away from the image centre
-    # (marker 7 cm high, camera 60 cm: 12 % of the distance to the image centre, i.e. 2-3 cm at the field edge).
-    # Measure both heights (ground -> marker surface, ground -> camera lens) and enter them; 0 = no correction
+    # parallax correction: height above the ground of the marker surface and of the camera lens; 0 = off
     marker_height_m: 0.0
     camera_height_m: 0.0
     max_outside_m: -1.0  # < 0 = no limit, robot may stand outside the field
@@ -55,7 +51,7 @@ grid_manager:
 path_planner:
   ros__parameters:
     # outside: walk around the field and reach the goal straight from the nearest edge (body stays off the field)
-    # grid:    A* over the grid nodes across the field (old behaviour)
+    # grid:    A* over the grid nodes across the field
     # direct:  turn to the goal on the spot, then walk straight onto it: the front points to the goal the whole
     #          time (the body may cross the field). If a line or obstacle is in the way: 'outside' instead.
     # outside with direct_first: like direct whenever the body zone stays off the field that way, else around.
@@ -74,9 +70,8 @@ path_planner:
       approach_from_outside: true  # the straight onto the goal starts with the gripper outside the field (whole
                                    # field part at a right angle); if that is not possible: approach_distance_m
       entry_margin_m: 0.1       # ... this far outside the field edge
-      # direct first: turn to the goal and walk straight onto it (front to the goal the whole time) whenever the
-      # body zone stays off the field on that line and no line/obstacle is in the way. Checked again at every
-      # replan, so after walking around the field part of the way the robot goes straight as soon as it can.
+      # direct first: walk straight onto the goal whenever the body zone stays off the field on that line
+      # (checked again at every replan)
       direct_first: true
       exit_extra_m: 0.02         # walk this much further when leaving the field area
       inside_weight: 3.0         # 1 m on the field costs as much as 3 m around it
@@ -107,7 +102,7 @@ motion_controller:
     settle_time: 0.4
     position_tolerance: 0.03
     heading_tolerance_deg: 15.0
-    status_period: 2.0        # s between '[status]' lines while a waypoint runs (what it is waiting for)
+    status_period: 2.0        # s between '[status]' lines while a waypoint runs
     stall_warning: 15.0       # s in the same state: the status line becomes a warning '-> NO PROGRESS'
     face_tolerance_deg: 10.0  # after every intermediate waypoint: turn until the front points to the goal
     forward_speed: 0.05
@@ -154,7 +149,7 @@ motion_controller:
       # robot-timed pulses: the bridge sends "walk X ms, then stop" as one firmware task queue ('q'), the robot
       # times the step itself. WiFi delays only the start, never the length of a step; a slow link is no reason
       # to wait any more, only a link that is down (round trip above down_latency or bridge silent).
-      # false: old behaviour (move via cmd_vel, stop sent separately, max_latency gate).
+      # false: move via cmd_vel and send the stop separately (max_latency gate)
       robot_timed: true
       down_latency: 5.0
     # fine positioning at the final goal (navigator.precise_final): stand still, average the pose, then single small

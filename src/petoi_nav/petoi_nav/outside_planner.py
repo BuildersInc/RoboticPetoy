@@ -517,7 +517,7 @@ def plan_least_field(start, heading, goal, width, height, walls=(), obstacles=()
         return (x0 + c[1] * r, y0 + c[0] * r)
 
     start_cell = cell(body)
-    blocked[start_cell] = False  # the robot is where it is
+    blocked[start_cell] = False
     # Dijkstra over the 8-connected grid
     dist = np.full(gx.shape, np.inf)
     parent = {}
