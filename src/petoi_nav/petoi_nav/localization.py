@@ -13,7 +13,6 @@ class PixelPose:
 
 class PoseEstimator:
     def detect(self, image_bgr, hint=None) -> PixelPose | None:
-        """hint: optional (u, v, radius_px) where the user said the robot is; searched more thoroughly."""
         raise NotImplementedError
 
 
@@ -28,9 +27,6 @@ def make_detector(dictionary, overrides=None):
     else:
         parameters = cv2.aruco.DetectorParameters_create()
     parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-    # the marker sits in a white frame on the dark robot: the outer edge of that frame is found as a second,
-    # slightly larger square. With the default (0.05) OpenCV keeps only the larger of two such close squares,
-    # the frame, which has no valid code, and throws the real marker away.
     parameters.minMarkerDistanceRate = 0.0
     for name, value in (overrides or {}).items():
         setattr(parameters, name, value)
@@ -52,7 +48,6 @@ class ArucoPoseEstimator(PoseEstimator):
         self._clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
 
     def _find(self, gray, offset, upscale=None, detector=None):
-        # small markers (a few px per bit) are only decoded reliably after upscaling
         upscale = upscale or self.upscale
         if gray.size == 0:
             return None

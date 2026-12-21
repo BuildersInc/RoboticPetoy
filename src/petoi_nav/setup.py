@@ -4,7 +4,7 @@ from setuptools import find_packages, setup
 
 package_name = 'petoi_nav'
 nodes = ['camera', 'calibration', 'localization', 'grid_manager', 'planner', 'motion_controller',
-         'navigator', 'visualization', 'auto', 'gripper']
+         'navigator', 'visualization', 'gripper']
 
 setup(
     name=package_name,

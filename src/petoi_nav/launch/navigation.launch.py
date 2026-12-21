@@ -17,9 +17,8 @@ def generate_launch_description():
         'camera': {'device': ParameterValue(LaunchConfiguration('camera_device'), value_type=str)},
         'localization': {'aruco.marker_id': ParameterValue(LaunchConfiguration('marker_id'), value_type=int)},
     }
-    nodes = ['camera', 'calibration', 'localization', 'grid_manager', 'planner', 'motion_controller', 'navigator', 'auto', 'gripper']
+    nodes = ['camera', 'calibration', 'localization', 'grid_manager', 'planner', 'motion_controller', 'navigator', 'gripper']
     return LaunchDescription([
-        # large shared-memory segments: otherwise most camera images are lost between the nodes
         DeclareLaunchArgument('dds_profile', default_value=os.path.join(config, 'fastdds_large_images.xml'),
                               description="Fast DDS profile ('' = middleware default)"),
         SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE', LaunchConfiguration('dds_profile')),

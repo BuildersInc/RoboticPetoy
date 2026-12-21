@@ -154,7 +154,6 @@ class Lattice:
         self.at_corners = targets == 'corners'
         self.width_m, self.height_m = width_m, height_m
         if cell_size > 0:
-            # fixed square spacing from the field origin; the number of cells follows from the field size
             rows, cols = cells_for_size(height_m, cell_size), cells_for_size(width_m, cell_size)
             self.cell_width = self.cell_height = cell_size
         else:
@@ -179,7 +178,6 @@ class Lattice:
         return ((col + self.offset) * self.cell_width, (row + self.offset) * self.cell_height)
 
     def from_world(self, x, y):
-        """Nearest node, clamped to the lattice."""
         row = int(math.floor(y / self.cell_height - self.offset + 0.5))
         col = int(math.floor(x / self.cell_width - self.offset + 0.5))
         return min(self.rows - 1, max(0, row)), min(self.cols - 1, max(0, col))
@@ -198,8 +196,6 @@ def wrap_angle(angle):
 
 
 def correct_parallax(model, points, object_height, camera_height):
-    """World points of something object_height above the field, seen from a camera camera_height above it,
-    moved to where they really are (the camera sees raised points further away from the image centre)."""
     points = np.asarray(points, dtype=np.float64)
     if object_height <= 0 or camera_height <= object_height:
         return points

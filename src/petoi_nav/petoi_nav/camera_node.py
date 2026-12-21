@@ -17,7 +17,7 @@ class CameraNode(Node):
         self.fourcc = self.declare_parameter('fourcc', 'MJPG').value
         self.frame_id = self.declare_parameter('frame_id', 'camera').value
         self.autofocus = self.declare_parameter('autofocus', False).value
-        self.focus = self.declare_parameter('focus', -1).value  # manual focus value, -1 = leave as it is
+        self.focus = self.declare_parameter('focus', -1).value
         self.publisher = self.create_publisher(Image, 'camera/image_raw', qos_profile_sensor_data)
         self.capture = None
         self.failures = 0

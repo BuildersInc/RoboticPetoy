@@ -32,7 +32,6 @@ Nur die Tasten und was sie auslösen.
 |---|---|
 | Linksklick | Ziel setzen (Gitterknoten) |
 | Rechtsklick | Hindernis setzen oder entfernen (Gitterknoten) |
-| `a` / `A` | Automatisch: blauen Stein als Ziel und rote Objekte als Hindernisse übernehmen |
 | `m` | Manuelle Kalibrierung starten (4 Ecken anklicken) |
 | `f` | Frontmodus: nächster Linksklick markiert die Vorderseite des Roboters (Greifer) |
 | `p` | Positionsmodus: nächster Linksklick markiert die Roboterposition (wenn er verloren ist) |

@@ -8,7 +8,6 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from std_msgs.msg import Empty
-from std_srvs.srv import Trigger
 
 from petoi_nav.common import LATCHED, declare_grid_parameters, run
 from petoi_nav.field import Lattice, has_display, model_from_msg
@@ -34,13 +33,13 @@ class VisualizationNode(Node):
         self.path = []
         self.panels = []
         self.walls = []
-        self.line_mode = False      # 'l': left clicks draw lines that must not be crossed
-        self.line_start = None      # first point of the line being drawn (world m)
-        self.mouse_world = None     # current mouse position (world m) for the rubber band
-        self.front_mode = False     # 'f': the next left click marks where the robot's front is
-        self.position_mode = False  # 'p': the next left click marks where the robot is (when it was lost)
-        self.notice = ('', 0.0)     # short feedback text and the time until it is shown
-        self.check = None           # 'v': path check result {ok, text, blue} (blue = detected blue stones)
+        self.line_mode = False
+        self.line_start = None
+        self.mouse_world = None
+        self.front_mode = False
+        self.position_mode = False
+        self.notice = ('', 0.0)
+        self.check = None
         self.publisher = self.create_publisher(Image, 'visualization/image', qos_profile_sensor_data)
         self.goal_pub = self.create_publisher(GridCell, 'navigation/goal', 10)
         self.cancel_pub = self.create_publisher(Empty, 'navigation/cancel', 10)
@@ -49,7 +48,6 @@ class VisualizationNode(Node):
         self.walls_client = self.create_client(SetWalls, 'grid/set_walls')
         self.front_client = self.create_client(SetFront, 'localization/set_front')
         self.position_client = self.create_client(SetRobotPosition, 'localization/set_position')
-        self.auto_client = self.create_client(Trigger, 'auto/start')
         self.create_subscription(Image, 'camera/image_raw', self.on_image, qos_profile_sensor_data)
         self.create_subscription(FieldCalibration, 'field/calibration', self.on_calibration, LATCHED)
         self.create_subscription(RobotPose2D, 'robot/pose', lambda m: setattr(self, 'pose', m), 10)
@@ -91,7 +89,6 @@ class VisualizationNode(Node):
                     continue
                 x, y = lattice.to_world(row, col)
                 if lattice.at_corners:
-                    # disc around the node, radius 30 % of a cell, projected as a polygon
                     r = 0.3 * min(lattice.cell_width, lattice.cell_height)
                     angles = np.linspace(0, 2 * np.pi, 24, endpoint=False)
                     polygon = to_px(np.column_stack([x + r * np.cos(angles), y + r * np.sin(angles)]))
@@ -132,7 +129,6 @@ class VisualizationNode(Node):
         if self.check is not None and self.check['ok'] and len(self.check['path']) > 1:
             cv2.polylines(canvas, [to_px(self.check['path']).astype(np.int32)], False, (0, 255, 0), 3, cv2.LINE_AA)
         if self.check is not None and self.check['ok'] is False:
-            # path check failed: mark the blue stones that block the way
             angles = np.linspace(0, 2 * np.pi, 32, endpoint=False)
             for obj in self.check['blue']:
                 ring = to_px(np.column_stack([obj.x + (obj.radius_m + 0.01) * np.cos(angles),
@@ -147,7 +143,6 @@ class VisualizationNode(Node):
             center, tip = to_px([(self.pose.x, self.pose.y), tip]).astype(int)
             cv2.circle(canvas, tuple(center), 8, (0, 140, 255), -1)
             if self.body_radius > 0:
-                # zone around the marker centre that must not touch the field
                 bx = self.pose.x - self.reference_offset * math.cos(self.pose.theta)
                 by = self.pose.y - self.reference_offset * math.sin(self.pose.theta)
                 angles = np.linspace(0, 2 * np.pi, 32, endpoint=False)
@@ -183,7 +178,7 @@ class VisualizationNode(Node):
             lines.append('LINE MODE  L-click: 2 points = line  R-click: delete nearest line  x: delete all'
                          '  Esc: abort point  l: leave')
         else:
-            lines.append('L-click: goal  R-click: obstacle  l: draw lines  f: set front  p: robot position  a: auto (blue stone)  v: path check  m: calibrate  c: cancel')
+            lines.append('L-click: goal  R-click: obstacle  l: draw lines  f: set front  p: robot position  v: path check  m: calibrate  c: cancel')
         return lines
 
     def render(self):
@@ -220,7 +215,6 @@ class VisualizationNode(Node):
             self.on_key(cv2.waitKey(1) & 0xFF)
 
     def draw_verdict(self, canvas):
-        """Großes farbiges Banner unten links: SOLVABLE / NOT SOLVABLE / CHECK NOT POSSIBLE"""
         colors = {True: (0, 160, 0), False: (0, 0, 200), None: (110, 110, 110)}
         text = self.check['verdict']
         font, scale, thick = cv2.FONT_HERSHEY_SIMPLEX, 1.4, 3
@@ -245,14 +239,12 @@ class VisualizationNode(Node):
         if world is None:
             return None
         wx, wy = world
-        # accept clicks slightly outside the field so that the border corners can be selected
         m = 0.5 * min(self.lattice.cell_width, self.lattice.cell_height) if self.lattice.at_corners else 0.0
         if -m <= wx <= self.model.width_m + m and -m <= wy <= self.model.height_m + m:
             return self.lattice.from_world(wx, wy)
         return None
 
     def snap(self, wx, wy):
-        """Line end points snap to a grid corner when clicked close to it, otherwise they stay free."""
         node = self.lattice.to_world(*self.lattice.from_world(wx, wy))
         if math.dist(node, (wx, wy)) < 0.3 * min(self.lattice.cell_width, self.lattice.cell_height):
             return node
@@ -283,17 +275,7 @@ class VisualizationNode(Node):
         future.add_done_callback(lambda f: self.show_notice(
             f'front: {f.result().message}' if f.result() is not None else 'front: no answer'))
 
-    def start_auto(self):
-        if not self.auto_client.service_is_ready():
-            self.show_notice('auto: service not available')
-            return
-        self.show_notice('auto: detecting objects ...')
-        future = self.auto_client.call_async(Trigger.Request())
-        future.add_done_callback(lambda f: self.show_notice(
-            f'auto: {f.result().message}' if f.result() is not None else 'auto: no answer', 10.0))
-
     def path_check(self):
-        """'v': can the robot reach the current goal over free nodes? Blue stones block like red obstacles."""
         def fail(text):
             self.check = dict(ok=None, verdict='CHECK NOT POSSIBLE', text=text, blue=[], path=[])
             self.get_logger().info(text)
@@ -305,8 +287,6 @@ class VisualizationNode(Node):
             return fail('path check: robot not localized (p: click where the robot is)')
         if self.status is None or not self.status.has_goal:
             return fail('path check: set a goal first (L-click)')
-        # blue and red stones block (same as the auto detection); only objects ON the field count,
-        # from_world() would clamp an object outside the field onto an edge node
         margin = 0.5 * min(self.lattice.cell_width, self.lattice.cell_height)
         blockers = [o for o in detect_objects(self.frame, self.model) if o.color in ('blue', 'red')
                     and -margin <= o.x <= self.model.width_m + margin and -margin <= o.y <= self.model.height_m + margin]
@@ -319,7 +299,6 @@ class VisualizationNode(Node):
         goal = (self.status.goal.row, self.status.goal.col)
         if blocked[start]:
             return fail('path check: robot stands on a blocked node (stone / obstacle)')
-        # drawn lines ('l') must not be crossed, same rule as the planner
         edge_blocked = wall_checker(self.walls, self.lattice.to_world, 0.02, start)
         path, message = plan(blocked, start, self.pose.theta, goal, allow_diagonal=True, turn_cost=0.5,
                              edge_blocked=edge_blocked)
@@ -381,8 +360,6 @@ class VisualizationNode(Node):
             self.calibrate_client.call_async(Calibrate.Request(method='manual'))
         elif key == ord('c'):
             self.cancel_pub.publish(Empty())
-        elif key in (ord('a'), ord('A')):
-            self.start_auto()
         elif key == ord('l'):
             self.line_mode, self.line_start, self.front_mode, self.position_mode = not self.line_mode, None, False, False
         elif key == ord('f'):

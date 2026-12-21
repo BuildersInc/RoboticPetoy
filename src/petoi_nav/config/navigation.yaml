@@ -174,28 +174,6 @@ motion_controller:
       backward_rate: 0.04     # m/s
       turn_rate_deg: 30.0     # deg/s turning on the spot
 
-auto:
-  # key 'a' in the visualization: blue stone = goal, red objects = obstacles
-  ros__parameters:
-    border_m: 0.02           # objects are searched on the field plus this border
-    min_area_m2: 0.00008     # ignore smaller colour blobs (0.8 cm^2)
-    obstacle_extra_m: 0.01   # grid nodes within object radius + this become obstacles
-    robot_ignore_m: 0.05     # ignore blobs this close to the robot body
-    reference_offset_m: 0.15 # keep equal to localization.reference_offset_m
-    exact_target: true       # drive to the measured stone centre, not to the nearest grid node
-    max_target_offset_m: 0.06  # stone farther than this from its node: drive to the node
-    stone_height_m: 0.0      # height of the stone's top face, for the parallax correction
-    camera_height_m: 0.0     # same value as localization.camera_height_m
-    # HSV ranges (H 0..179); red has two because it wraps around 0
-    red:
-      low0: [0, 90, 60]
-      high0: [10, 255, 255]
-      low1: [170, 90, 60]
-      high1: [179, 255, 255]
-    blue:
-      low0: [90, 60, 90]
-      high0: [130, 255, 255]
-
 navigator:
   ros__parameters:
     # radius around the goal in which it counts as reached (gripper position, m). With precise_final the fine

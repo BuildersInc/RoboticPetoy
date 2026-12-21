@@ -52,11 +52,10 @@ SKILL_TIMEOUT = 20.0     # s, so lange darf ein Skill bis zur Bestätigung dauer
 
 
 def motion_command(x, yaw):
-    """Map directions to skills; magnitudes are not physical velocities."""
     if not (math.isfinite(x) and math.isfinite(yaw)):
         return 'kup'
     if x < -0.01:
-        return 'kbk'  # Reverse turns are deliberately reduced to straight reverse.
+        return 'kbk'
     forward = x > 0.01
     if yaw > 0.01:
         return 'kwkL' if forward else TURN_IN_PLACE_LEFT
@@ -82,7 +81,7 @@ class PetoiSubscriber(Node):
         self.last_input = 0.0
         self.last_sent = None
         self.pending = None
-        self.queued = None  # (command, time): move requested while another command waited for confirmation
+        self.queued = None
         self.next_connect = 0.0
         self.heartbeat = 0.0
         if not self.dry_run:
@@ -90,14 +89,14 @@ class PetoiSubscriber(Node):
             self.ws_module = websocket
         self.create_subscription(Twist, TOPIC, self.receive, 1)
         self.create_subscription(String, PULSE_TOPIC, self.receive_pulse, 10)
-        self.pulse_request = None  # (skill, milliseconds, time requested)
-        self.pulse_started = None  # (skill, robot start time, robot stop time) of the running pulse
+        self.pulse_request = None
+        self.pulse_started = None
         self.create_subscription(String, SKILL_TOPIC, self.receive_skill, 10)
-        self.skill_request = None  # (command, time requested)
+        self.skill_request = None
         self.pending_skill = False
         self.latency_pub = self.create_publisher(Float32, LATENCY_TOPIC, 10)
         self.executed_pub = self.create_publisher(String, EXECUTED_TOPIC, 10)
-        self.ping_rtt = None          # last ping round trip (s)
+        self.ping_rtt = None
         self.ping_reply = time.monotonic()
         self.last_latency_pub = 0.0
         if not self.dry_run:
@@ -123,16 +122,13 @@ class PetoiSubscriber(Node):
             time.sleep(1.0)
 
     def latency(self, now):
-        """Current round-trip estimate: the last measurement, or longer if an answer is overdue."""
         if self.socket is None:
             return DISCONNECTED_LATENCY
-        # only measurements that keep updating (the round trip of the last command would stay old forever
-        # while nothing is sent, and a waiting controller then never sends anything again)
         latency = self.ping_rtt or 0.0
         if self.ping_rtt is not None:
-            latency = max(latency, now - self.ping_reply - PING_INTERVAL)  # pings stay unanswered
+            latency = max(latency, now - self.ping_reply - PING_INTERVAL)
         if self.pending and not self.pending[1].startswith('q'):
-            latency = max(latency, now - self.pending[2])  # command not confirmed yet
+            latency = max(latency, now - self.pending[2])
         return latency
 
     def receive(self, msg):
@@ -159,11 +155,9 @@ class PetoiSubscriber(Node):
             self.skill_request = (command, time.monotonic())
 
     def pulse_text(self, skill, ms):
-        # 'q' + entries "<token><command>:<delay ms><separator>": move for ms, then stand up (stop)
         return f'q{skill}:{ms}{PULSE_SEPARATOR}kup:0{PULSE_SEPARATOR}'
 
     def pulse_running(self, now):
-        """The robot runs a timed pulse: cmd_vel is ignored until its stop time."""
         if self.pulse_started is None:
             return False
         skill, _, stop = self.pulse_started
@@ -171,13 +165,12 @@ class PetoiSubscriber(Node):
             return True
         self.pulse_started = None
         self.last_sent = 'kup'
-        self.executed_pub.publish(String(data='kup'))  # the robot stopped by itself
+        self.executed_pub.publish(String(data='kup'))
         return False
 
     def pulse_start(self, now):
-        """The robot began the pending pulse (first answer to it)."""
         skill, ms = self.pending[3]
-        start = now - min(self.latency(now), 1.0) / 2  # the answer took about half a round trip
+        start = now - min(self.latency(now), 1.0) / 2
         self.pulse_started = (skill, start, start + ms / 1000.0)
         self.pending = (self.pending[0], self.pending[1], self.pending[2], None)
         self.last_sent = skill
@@ -221,7 +214,6 @@ class PetoiSubscriber(Node):
                 self.latency_pub.publish(Float32(data=DISCONNECTED_LATENCY))
                 self.socket = self.ws_module.create_connection(self.url, timeout=CONNECT_TIMEOUT)
                 self.socket.settimeout(0.001)
-                # Never replay a motion received before connecting/reconnecting.
                 self.last_input = 0.0
                 self.last_sent = None
                 self.pending = None
@@ -242,7 +234,6 @@ class PetoiSubscriber(Node):
                 reply = json.loads(raw)
                 if (reply.get('type') == 'error' or reply.get('status') == 'error') and self.pending_skill and \
                         self.pending and reply.get('taskId') in (None, self.pending[0]):
-                    # a rejected skill is no reason to reconnect: report it and go on
                     self.get_logger().error(f'robot rejected {self.pending[1]}: {reply}')
                     self.executed_pub.publish(String(data=f'error:{self.pending[1]}'))
                     self.pending, self.pending_skill, self.last_sent = None, False, 'kup'
@@ -254,7 +245,6 @@ class PetoiSubscriber(Node):
                 if self.pending[3] is not None and reply.get('status') in ('running', 'completed'):
                     self.pulse_start(time.monotonic())
                 if reply.get('status') == 'completed' and self.pending_skill:
-                    # the skill ends in its own posture: no automatic stop afterwards
                     self.executed_pub.publish(String(data=self.pending[1]))
                     self.get_logger().info(f'robot executed {self.pending[1]}')
                     self.pending, self.pending_skill, self.last_sent = None, False, 'kup'
@@ -281,7 +271,7 @@ class PetoiSubscriber(Node):
                 self.send_command(command)
                 self.pending_skill = True
                 self.queued = None
-                self.last_input = 0.0  # no old cmd_vel after the skill
+                self.last_input = 0.0
                 return
             if self.pending is None and self.pulse_request:
                 skill, ms, requested = self.pulse_request
@@ -290,15 +280,13 @@ class PetoiSubscriber(Node):
                     self.send_command(self.pulse_text(skill, ms))
                     self.pending = self.pending[:3] + ((skill, ms),)
                     self.queued = None
-                    self.last_input = 0.0  # a cmd_vel from before the pulse must not follow it
+                    self.last_input = 0.0
                     return
                 self.get_logger().warning(f'dropped pulse {skill} {ms} ms: could not be sent for {now - requested:.1f} s')
             if self.pending is None:
                 command = desired
                 if self.queued and desired == 'kup' and self.queued[0] != self.last_sent \
                         and now - self.queued[1] <= QUEUED_MOVE_MAX_AGE:
-                    # a short move came in while the previous command was not confirmed yet: do not drop it,
-                    # the stop follows as soon as the robot confirmed the move
                     command = self.queued[0]
                     self.get_logger().info(f'sending {command} that was requested while waiting for the robot')
                 self.queued = None

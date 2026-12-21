@@ -15,13 +15,12 @@ class GridManagerNode(Node):
         super().__init__('grid_manager')
         self.lattice = declare_lattice(self)
         self.width_m, self.height_m = self.lattice.width_m, self.lattice.height_m
-        self.rows, self.cols = self.lattice.shape  # navigation nodes, not field cells
+        self.rows, self.cols = self.lattice.shape
         self.obstacles = np.zeros((self.rows, self.cols), dtype=bool)
         flat = list(self.declare_parameter('obstacles', [-1]).value)
         for row, col in zip(flat[0::2], flat[1::2]):
             if 0 <= row < self.rows and 0 <= col < self.cols:
                 self.obstacles[row, col] = True
-        # lines that must not be crossed, kept across restarts in walls_file ('' = do not persist)
         self.walls_file = self.declare_parameter('walls_file', '~/.ros/petoi_walls.json').value
         self.walls = self.load_walls()
         self.robot = None

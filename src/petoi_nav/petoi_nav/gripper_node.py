@@ -18,9 +18,9 @@ class GripperNode(Node):
         self.release_command = p('release_command', 'kAblegen')
         self.confirm_timeout = p('confirm_timeout', 15.0)
         self.assume_done = p('assume_done_without_confirmation', False)
-        self.holding = False  # only kept while the node runs: every start begins with an empty gripper
+        self.holding = False
         self.lock = threading.Lock()
-        self.executed = deque(maxlen=50)  # (monotonic time, command) confirmed by the robot
+        self.executed = deque(maxlen=50)
         group = ReentrantCallbackGroup()
         self.skill_pub = self.create_publisher(String, p('skill_topic', '/bittle_01/skill'), 10)
         self.holding_pub = self.create_publisher(Bool, 'gripper/holding', LATCHED)

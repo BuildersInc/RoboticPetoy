@@ -15,11 +15,8 @@ class PlannerNode(Node):
         self.allow_diagonal = self.declare_parameter('allow_diagonal', True).value
         self.turn_cost = self.declare_parameter('turn_cost', 0.5).value
         self.inflation = self.declare_parameter('inflation_cells', 0).value
-        # minimum distance (m) between a planned path segment and a line that must not be crossed
         self.wall_clearance = self.declare_parameter('wall_clearance_m', 0.02).value
         self.lattice = declare_lattice(self)
-        # 'outside': walk around the field and reach the goal from the nearest edge (body stays off the field)
-        # 'grid':    A* over the grid nodes across the field
         self.strategy = self.declare_parameter('strategy', 'outside').value
         p = lambda name, value: self.declare_parameter(f'outside.{name}', value).value
         self.outside = OutsideSettings(reference_offset=p('reference_offset_m', 0.15),
@@ -48,7 +45,6 @@ class PlannerNode(Node):
         self.walls = walls_from_flat(msg.walls)
 
     def pick_start(self, request, blocked):
-        """Nearest free node that the robot reaches from its real position without crossing a line."""
         start = (request.start.row, request.start.col)
         if not (request.has_start_position and self.walls):
             return start
@@ -101,7 +97,6 @@ class PlannerNode(Node):
         if not request.has_start_position:
             request.start_x, request.start_y = self.lattice.to_world(request.start.row, request.start.col)
         obstacles = [self.lattice.to_world(r, c) for r, c in zip(*np.nonzero(self.grid == OBSTACLE))]
-        # exact target (e.g. the measured stone) instead of the node position, if given
         goal_xy = (request.goal_x, request.goal_y) if request.has_goal_position else self.lattice.to_world(*goal)
         route = None
         if self.strategy == 'direct':

@@ -44,31 +44,23 @@ class MotionControllerNode(Node):
         self.min_progress = p('min_progress', 0.005)
         self.max_failed_pulses = p('max_failed_pulses', 4)
         self.max_pulses = p('max_pulses', 60)
-        self.max_time = p('max_waypoint_time', 120.0)  # s per waypoint, then give up (the navigator replans)
+        self.max_time = p('max_waypoint_time', 120.0)
         self.backward_distance = p('backward_distance', 0.05)
-        # close to the waypoint: slower gait (crawl) and only part of the remaining way per step, then measure again
         self.slow_distance = p('slow_distance_m', 0.08)
         self.slow_forward_speed = p('slow_forward_speed', 0.025)
         self.slow_step_fraction = p('slow_step_fraction', 0.7)
         self.slow_turn_fraction = p('slow_turn_fraction', 0.8)
         self.slow_max_pulse = p('slow_max_pulse', 0.8)
-        # single steps: every move is one short command, then the robot stands still and the camera measures where
-        # it is before the next one. A step never walks further than step.fraction of the remaining way, counting
-        # that the robot keeps moving step.lag s after the stop (so it does not shoot past the waypoint).
         self.single_step = p('step.enabled', True)
         self.step_max_pulse = p('step.max_pulse', 0.5)
         self.step_max_turn = p('step.max_turn_pulse', 0.6)
         self.step_fraction = p('step.fraction', 0.6)
         self.step_turn_fraction = p('step.turn_fraction', 0.7)
         self.step_lag = p('step.lag', 0.2)
-        # distance from the turning center (body) to the pose reference (gripper); must match the localization
         self.reference_offset = p('reference_offset_m', 0.0)
-        # zone around the marker centre (body) that must never touch the field; 0 = no check
         self.body_radius = p('body_radius_m', 0.0)
-        self.body_speed_factor = p('body_check_speed_factor', 1.3)  # assume the step may be this much longer
+        self.body_speed_factor = p('body_check_speed_factor', 1.3)
         self.field_w, self.field_h = declare_field_parameters(self)[:2]
-        # fine positioning of precise (final) goals: averaged measurements while standing still and single small
-        # steps whose effect is learned, so that the gripper lands repeatably on the goal
         self.precise_tolerance = p('fine.tolerance_m', 0.01)
         self.fine_settle = p('fine.settle_time', 0.6)
         self.fine_measure = p('fine.measure_time', 0.5)
@@ -82,38 +74,32 @@ class MotionControllerNode(Node):
         self.fine_max_pulse = p('fine.max_pulse', 0.8)
         self.fine_gain = p('fine.adapt_gain', 0.5)
         self.fine_model_file = p('fine.model_file', '~/.ros/petoi_fine_steps.json')
-        # what one fine step does: effect = rate * (pulse duration + lag); the robot keeps moving for 'lag' seconds
-        # after the stop command (gait cycle, bridge latency). Learned from every step and saved to fine.model_file.
         lag = p('fine.lag', 0.25)
         turn_rate = math.radians(p('fine.turn_rate_deg', 30.0))
         self.fine_model = {
-            'forward': {'rate': p('fine.forward_rate', 0.025), 'lag': lag, 'history': []},  # crawl, m/s
+            'forward': {'rate': p('fine.forward_rate', 0.025), 'lag': lag, 'history': []},
             'backward': {'rate': p('fine.backward_rate', 0.04), 'lag': lag, 'history': []},
-            'left': {'rate': turn_rate, 'lag': lag, 'history': []},  # rad/s
+            'left': {'rate': turn_rate, 'lag': lag, 'history': []},
             'right': {'rate': turn_rate, 'lag': lag, 'history': []},
         }
         self.load_fine_model()
-        # WiFi link to the robot (measured by the bridge): wait while it is slow, wait until the robot confirmed
-        # the stop before measuring, and learn from the time the robot really walked
         self.link_enabled = p('link.enabled', True)
         self.max_latency = p('link.max_latency', 0.8)
-        self.fine_max_latency = p('link.fine_max_latency', 0.5)  # stricter for fine steps (shortest step ~ latency)
+        self.fine_max_latency = p('link.fine_max_latency', 0.5)
         self.link_wait = p('link.wait_timeout', 30.0)
         self.confirm_timeout = p('link.confirm_timeout', 8.0)
         self.link_stale = p('link.stale_after', 2.0)
-        # robot-timed pulses: the robot walks the duration itself and stops by itself (firmware task queue), so the
-        # WiFi only delays the start. Then a slow link does not matter, only a broken one (waits only while down).
         self.robot_timed = p('link.robot_timed', True)
         self.down_latency = p('link.down_latency', 5.0)
         self.latency, self.latency_time = None, 0.0
-        self.executed = deque(maxlen=50)  # (monotonic time, bridge command) confirmed by the robot
-        self.pulse_end = 0.0              # when the robot stopped (stop confirmed), or the stop was sent
-        self.executed_duration = None     # how long the robot really walked in the last pulse (s)
+        self.executed = deque(maxlen=50)
+        self.pulse_end = 0.0
+        self.executed_duration = None
         self.create_subscription(Float32, p('link.latency_topic', '/bittle_01/latency'), self.on_latency, 10)
         self.create_subscription(String, p('link.executed_topic', '/bittle_01/executed'),
                                  lambda m: self.executed.append((time.monotonic(), m.data)), 10)
         self.final = None
-        self.samples = deque(maxlen=200)  # (monotonic time, x, y, theta) of valid poses
+        self.samples = deque(maxlen=200)
         self.activity, self.activity_since, self.goal_text = 'idle', time.monotonic(), ''
         self.status_period = p('status_period', 2.0)
         self.stall_warning = p('stall_warning', 15.0)
@@ -130,8 +116,6 @@ class MotionControllerNode(Node):
                                    callback_group=self.group)
 
     def on_pose(self, msg):
-        # keep the last valid pose: single frames without a detection (motion blur, a missed ROI)
-        # must not count as 'lost'; lost means no valid pose for pose_timeout
         if msg.valid:
             self.pose = msg
             self.last_valid = time.monotonic()
@@ -175,18 +159,16 @@ class MotionControllerNode(Node):
         self.latency, self.latency_time = float(msg.data), time.monotonic()
 
     def link_active(self):
-        """True once the bridge has reported the link."""
         return self.link_enabled and self.latency is not None
 
     def current_latency(self):
         if not self.link_active():
             return 0.0
         if time.monotonic() - self.latency_time > self.link_stale:
-            return math.inf  # no news from the bridge (e.g. reconnecting): the link counts as down
+            return math.inf
         return self.latency
 
     def wait_for_link(self, max_latency):
-        """True as soon as the round trip to the robot is below max_latency (immediately without link info)."""
         deadline = time.monotonic() + self.link_wait
         logged = False
         while self.link_active() and self.current_latency() > max_latency:
@@ -206,7 +188,6 @@ class MotionControllerNode(Node):
         return True
 
     def confirmed(self, after, stop):
-        """Time of the first move (stop=False) or stop (stop=True) confirmation after 'after', or None."""
         for t, command in list(self.executed):
             if t >= after and (command == 'kup') == stop:
                 return t
@@ -216,7 +197,6 @@ class MotionControllerNode(Node):
         return self.robot_timed and self.link_active()
 
     def timed_pulse(self, command, duration, slow):
-        """The robot walks duration by itself. The bridge reports the start (move confirmed) and the end."""
         if not (self.localized() and self.wait_for_link(self.down_latency)):
             self.pulse_end = time.monotonic()
             return False
@@ -241,12 +221,9 @@ class MotionControllerNode(Node):
             self.get_logger().warning('the robot did not report the end of the pulse in time')
         self.pulse_end = stopped or time.monotonic()
         self.executed_duration = duration if stopped is not None else None
-        return self.localized()  # an unconfirmed pulse is not fatal: the next measurement shows what happened
+        return self.localized()
 
     def pulse(self, command, duration, slow=False, max_latency=None):
-        """Walk/turn for duration. With link info from the bridge: the move is kept up until the robot confirmed it
-        (the bridge sends the stop only after that anyway), then the stop is sent until the robot confirmed it.
-        Sets pulse_end (robot stopped) and executed_duration (time between the two confirmations)."""
         self.executed_duration = None
         if command != 'stop' and self.use_robot_timing():
             ok = self.timed_pulse(command, duration, slow)
@@ -377,19 +354,14 @@ class MotionControllerNode(Node):
             dx, dy = goal.x - pose.x, goal.y - pose.y
             distance = math.hypot(dx, dy)
             heading = (math.cos(pose.theta), math.sin(pose.theta))
-            # the robot turns around its body, not around the reference point (gripper) in front of it:
-            # aim from the body, so that after the turn the waypoint lies on the line the gripper walks along
             body = (pose.x - self.reference_offset * heading[0], pose.y - self.reference_offset * heading[1])
             bx, by = goal.x - body[0], goal.y - body[1]
             bearing = math.atan2(by, bx) if math.hypot(bx, by) > 1e-3 else pose.theta
-            # walking backwards: steer the rear of the robot towards the waypoint
             facing = pose.theta + (math.pi if goal.backward else 0.0)
             error = wrap_angle(bearing - facing)
             if goal.backward:
-                # walking backwards the body passes the waypoint before the gripper does; what matters is that
-                # the waypoint lies on the walking line, in front of or behind the body
                 error -= math.pi * round(error / math.pi)
-            along = dx * heading[0] + dy * heading[1]  # signed distance in walking direction
+            along = dx * heading[0] + dy * heading[1]
             feedback.distance, feedback.heading_error, feedback.pulses = distance, error, pulses
             if distance <= tolerance:
                 if goal.precise:
@@ -397,16 +369,13 @@ class MotionControllerNode(Node):
                 feedback.state = 'reached'
                 goal_handle.publish_feedback(feedback)
                 return True, f'reached after {pulses} pulses'
-            # close to the waypoint: approach in smaller steps (and crawl forwards) to avoid overshooting
             slow = distance < self.slow_distance
             fraction = self.slow_step_fraction if slow else 1.0
             max_walk = self.slow_max_pulse if slow else self.max_forward_pulse
             if abs(error) > math.radians(150) and distance < self.backward_distance:
-                # just overshot: step the other way instead of turning around
                 command = 'forward' if along > 0 else 'backward'
                 slow, duration = self.walk_step(command, slow, abs(along), fraction, max_walk)
             elif abs(error) > self.heading_tolerance or (abs(along) < tolerance and abs(error) > math.radians(3)):
-                # second case: the waypoint is beside the gripper, walking would not bring it closer
                 command = 'left' if error > 0 else 'right'
                 turn_fraction = self.slow_turn_fraction if slow else 1.0
                 if self.single_step:
@@ -416,11 +385,9 @@ class MotionControllerNode(Node):
                 else:
                     duration = clamp(turn_fraction * abs(error) / self.turn_rate, self.min_pulse, self.max_turn_pulse)
             else:
-                # aligned: the waypoint is ahead of (or, walking backwards, behind) the gripper on its line
                 command = 'forward' if along > 0 else 'backward'
                 slow, duration = self.walk_step(command, slow, max(abs(along), 0.005), fraction, max_walk)
             if duration is None:
-                # even the smallest step would walk past the waypoint
                 if goal.precise:
                     return self.fine_position(goal_handle, goal, pulses)
                 if distance <= 2 * tolerance:
@@ -433,11 +400,8 @@ class MotionControllerNode(Node):
                 allowed = self.allowed_body_step(body, (sign * heading[0], sign * heading[1]), step)
                 if allowed < step:
                     if allowed >= speed * self.min_pulse * self.body_speed_factor:
-                        # walk only up to the field and measure again: maybe the goal is reached from there
                         duration = allowed / (speed * self.body_speed_factor)
                     else:
-                        # the goal cannot be reached without the body zone touching the field: no abort,
-                        # walk on with the normal step and leave the field as soon as possible
                         self.get_logger().info('body zone touches the field to reach the waypoint, continuing',
                                                throttle_duration_sec=5.0)
             crawl = slow and command == 'forward'
@@ -450,7 +414,7 @@ class MotionControllerNode(Node):
                 last_pulse_end = self.pulse_end
                 continue
             pulses += 1
-            last_pulse_end = self.pulse_end  # stop confirmed by the robot, not just sent
+            last_pulse_end = self.pulse_end
             after = self.wait_for_pose(last_pulse_end + self.settle_time, self.pose_timeout + self.settle_time)
             if after is None:
                 continue
@@ -463,10 +427,7 @@ class MotionControllerNode(Node):
                     return False, f'robot does not respond to {command} commands'
         return False, 'pulse limit reached'
 
-    # ---------------------------------------------------------------- fine positioning
-
     def measure(self, after):
-        """Average pose of the samples taken after 'after' + fine.settle_time (robot standing still)."""
         start = after + self.fine_settle
         deadline = start + self.fine_measure + self.pose_timeout + 1.0
         self.doing('fine positioning: standing still and measuring')
@@ -487,19 +448,15 @@ class MotionControllerNode(Node):
 
     def fine_effect(self, command, duration):
         model = self.fine_model[command]
-        # with link info the robot walks at least about one round trip (the stop waits for the move confirmation)
-        # (fine steps only start when the round trip is below fine_max_latency)
         latency = 0.0 if self.use_robot_timing() else min(self.current_latency(), self.fine_max_latency)
         return model['rate'] * (max(duration, latency) + model['lag'])
 
     def fine_action(self, pose, goal, command):
-        """Pulse duration for command that is expected to bring the gripper closest to the goal, or None."""
         x, y, theta = pose[:3]
         if command in ('forward', 'backward'):
             along = (goal.x - x) * math.cos(theta) + (goal.y - y) * math.sin(theta)
             wanted = along if command == 'forward' else -along
         else:
-            # turning swings the gripper on a circle around the body: closest to the goal towards body -> goal
             bx, by = x - self.reference_offset * math.cos(theta), y - self.reference_offset * math.sin(theta)
             angle = wrap_angle(math.atan2(goal.y - by, goal.x - bx) - theta)
             wanted = angle if command == 'left' else -angle
@@ -509,7 +466,6 @@ class MotionControllerNode(Node):
         return clamp(wanted / model['rate'] - model['lag'], self.fine_min_pulse, self.fine_max_pulse)
 
     def predict(self, pose, command, duration):
-        """Gripper pose after a fine step: walking moves it along the heading, turning swings it around the body."""
         x, y, theta = pose[:3]
         effect = self.fine_effect(command, duration)
         if command in ('forward', 'backward'):
@@ -520,8 +476,6 @@ class MotionControllerNode(Node):
         return bx + self.reference_offset * math.cos(theta), by + self.reference_offset * math.sin(theta), theta
 
     def fine_field_cost(self, pose, after, allow_field):
-        """Soft limit: cost (m) of a step that brings the body zone (further) onto the field. Never forbidden,
-        only weighed against the gain in accuracy, so that the robot is on the field as little as possible."""
         if self.body_radius <= 0 or allow_field:
             return 0.0
         def intrusion(p):
@@ -536,7 +490,6 @@ class MotionControllerNode(Node):
                 yield command, duration
 
     def choose_fine_step(self, pose, goal, allow_field):
-        """Best first step of all one- and two-step sequences; None if no step is expected to help."""
         distance = math.hypot(goal.x - pose[0], goal.y - pose[1])
         best, best_score = None, distance - self.fine_min_gain
         for first, duration in self.fine_options(pose, goal, allow_field):
@@ -560,7 +513,6 @@ class MotionControllerNode(Node):
             effect = wrap_angle(after[2] - before[2]) * (1 if command == 'left' else -1)
             detectable = math.radians(1.5)
         if effect <= detectable:
-            # no measurable effect: the robot needs longer pulses than the model says
             model['lag'] = clamp(model['lag'] * 0.7 - 0.02, -self.fine_min_pulse * 0.5, 1.0)
             return False
         history = (model['history'] + [(duration, effect)])[-10:]
@@ -568,14 +520,12 @@ class MotionControllerNode(Node):
         durations = np.array([h[0] for h in history])
         effects = np.array([h[1] for h in history])
         if len(history) >= 3 and durations.std() > 0.05:
-            # several pulse lengths seen: fit effect = rate * duration + offset
             slope, offset = np.polyfit(durations, effects, 1)
             if slope > 0:
                 rate = (1 - self.fine_gain) * model['rate'] + self.fine_gain * slope
                 model['rate'] = float(rate)
                 model['lag'] = float(clamp(offset / rate, 0.0, 1.0))
                 return True
-        # only similar pulse lengths so far: the rate stays, the lag (constant part) is adapted
         lag = effect / model['rate'] - duration
         model['lag'] = float(clamp((1 - self.fine_gain) * model['lag'] + self.fine_gain * lag, 0.0, 1.0))
         return True
@@ -583,7 +533,7 @@ class MotionControllerNode(Node):
     def fine_position(self, goal_handle, goal, pulses):
         tolerance = goal.precise_tolerance or self.precise_tolerance
         feedback = MoveToWaypoint.Feedback()
-        pose = self.measure(time.monotonic())  # the last normal step may still be settling
+        pose = self.measure(time.monotonic())
         if pose is None:
             return False, 'localization lost during fine positioning'
         best, since_best, steps = math.inf, 0, 0
@@ -625,7 +575,6 @@ class MotionControllerNode(Node):
                 after = self.measure(self.pulse_end)
                 if after is None:
                     return False, 'localization lost during fine positioning'
-                # learn from the time the robot really walked (latency makes short pulses longer)
                 self.learn_fine_step(command, self.executed_duration or duration, pose, after)
                 pose = after
         finally:
@@ -659,7 +608,6 @@ class MotionControllerNode(Node):
 
 
     def turn_to(self, goal_handle):
-        """Turn on the spot until the front (body -> gripper) points to the goal point."""
         goal = goal_handle.request
         feedback = MoveToWaypoint.Feedback()
         last_pulse_end = 0.0
@@ -700,8 +648,6 @@ class MotionControllerNode(Node):
         return math.hypot(max(-p[0], 0.0, p[0] - self.field_w), max(-p[1], 0.0, p[1] - self.field_h))
 
     def allowed_body_step(self, body, direction, step, resolution=0.002):
-        """How far the body may walk in direction before its zone would touch the field.
-        Moving away from the field is always allowed, even if the zone already touches it."""
         previous = self.field_distance(body)
         for k in range(1, int(step / resolution) + 2):
             travelled = min(k * resolution, step)
@@ -712,19 +658,13 @@ class MotionControllerNode(Node):
         return step
 
     def step_effect(self, command, slow, duration):
-        """Expected way of one straight step (m); with single steps the robot walks on for step.lag s."""
         return self.walk_speed(command, slow) * (duration + (self.step_lag if self.single_step else 0.0))
 
     def walk_step(self, command, slow, remaining, fraction, max_walk):
-        """(slow, duration) of a straight step towards a point 'remaining' m ahead/behind. Single steps: at most
-        step.fraction of the way, crawling if a walking step would be too long; duration None if even the
-        smallest step would go past the point."""
         if not self.single_step:
             return slow, clamp(fraction * remaining / self.walk_speed(command, slow), self.min_pulse, max_walk)
         wanted = min(fraction, self.step_fraction) * remaining
         options = [slow] + ([True] if command == 'forward' and not slow else [])
-        # first choice: a gait whose shortest step stays within the wanted part; else the smallest step that
-        # still stays before the point (crawling)
         fitting = [c for c in options if self.step_effect(command, c, self.min_pulse) <= wanted] or \
             [c for c in options[::-1] if self.step_effect(command, c, self.min_pulse) <= remaining]
         if not fitting:
@@ -735,13 +675,12 @@ class MotionControllerNode(Node):
         return crawl, clamp(duration, self.min_pulse, limit)
 
     def walk_speed(self, command, slow):
-        """Expected speed of a straight step; only forwards has a slower gait (crawl)."""
         return self.slow_forward_speed if slow and command == 'forward' else self.forward_speed
 
     def verify(self, command, duration, start, pose, crawl=False):
         x0, y0, theta0 = start
         if self.single_step:
-            duration += self.step_lag  # the robot walks on after the stop: speed = way / (pulse + lag)
+            duration += self.step_lag
         if command in ('forward', 'backward'):
             progress = (pose.x - x0) * math.cos(theta0) + (pose.y - y0) * math.sin(theta0)
             if command == 'backward':

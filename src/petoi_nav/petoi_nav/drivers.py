@@ -10,7 +10,6 @@ class RobotDriver:
         raise NotImplementedError
 
     def timed_pulse(self, command, duration, slow=False):
-        """Let the robot walk for duration and stop by itself. False if the driver cannot do that."""
         return False
 
 
@@ -22,7 +21,6 @@ class TwistDriver(RobotDriver):
         self.pulse_publisher = node.create_publisher(String, pulse_topic, 10) if pulse_topic else None
         self.linear_speed = linear_speed
         self.angular_speed = angular_speed
-        # small speed close to the goal; the bridge maps it to a slower gait (crawl instead of walk)
         self.slow_linear_speed = linear_speed if slow_linear_speed is None else slow_linear_speed
 
     def twist(self, command, slow=False):
@@ -52,7 +50,7 @@ def create_driver(kind, node):
         node.declare_parameter('twist.linear_speed', 0.2)
         node.declare_parameter('twist.angular_speed', 0.6)
         node.declare_parameter('twist.slow_linear_speed', 0.05)
-        node.declare_parameter('twist.pulse_topic', '/bittle_01/pulse')  # empty: no robot-timed pulses
+        node.declare_parameter('twist.pulse_topic', '/bittle_01/pulse')
         return TwistDriver(node, node.get_parameter('twist.topic').value,
                            node.get_parameter('twist.linear_speed').value,
                            node.get_parameter('twist.angular_speed').value,

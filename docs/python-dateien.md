@@ -12,9 +12,9 @@ Das System besteht aus zwei ROS-2-Paketen:
 ```
 camera_node ──camera/image_raw──┬─> calibration_node ──field/calibration──┐
                                 ├─> localization_node ──robot/pose──┬─> grid_manager_node ──grid/state──> planner_node
-                                │                                   ├─> navigator_node  <──navigation/goal── (visualization, auto)
-                                ├─> auto_node (Objekterkennung)     ├─> motion_controller_node
-                                └─> visualization_node (Anzeige)    │        │ Twist (motion/move_to_waypoint, driver)
+                                │                                   ├─> navigator_node  <──navigation/goal── (visualization)
+                                └─> visualization_node (Anzeige)    ├─> motion_controller_node
+                                                                    │        │ Twist (motion/move_to_waypoint, driver)
                                                                     │        v
                                                                     │   petoi_subscriber ──WebSocket──> Petoi-Roboter
 ```
@@ -58,7 +58,7 @@ Startet das ganze System: alle Nodes aus `petoi_nav` und optional die Bridge.
 
 Build-Skript für ament/setuptools. Es legt die Entry Points fest, mit denen aus den Modulen die ausführbaren Nodes werden.
 
-- `petoi_nav`: für jede Node `<name>_node = petoi_nav.<name>_node:main`, also `camera_node`, `calibration_node`, `localization_node`, `grid_manager_node`, `planner_node`, `motion_controller_node`, `navigator_node`, `visualization_node`, `auto_node`.
+- `petoi_nav`: für jede Node `<name>_node = petoi_nav.<name>_node:main`, also `camera_node`, `calibration_node`, `localization_node`, `grid_manager_node`, `planner_node`, `motion_controller_node`, `navigator_node`, `visualization_node`, `gripper_node`.
 - `petoi_bridge`: `petoi_subscriber` und `petoi_camera`. Für `petoi_camera` existiert in `src/` keine Datei (siehe Hinweise unten).
 
 #### `petoi_nav/__init__.py`, `petoi_bridge/__init__.py`
@@ -220,18 +220,6 @@ Die übergeordnete Steuerung: Ziel annehmen, planen, fahren, bei Abweichung neu 
 - Erkennt, wenn der Roboter den Weg verlassen hat (`deviation_threshold`), wenn ein Hindernis auf dem Weg liegt (`path_blocked`) oder wenn die Lokalisierung verloren geht. Dann wird neu geplant (bis `max_replans`).
 - Veröffentlicht `navigation/status` (`NavigationStatus`: Zustand wie `planning`, `driving`, `localization_lost`, `succeeded`, `failed`, `canceled`) und `navigation/path` (`Path`, zum Anzeigen).
 
-#### `auto_node.py` (Node `auto`)
-
-Erkennt Spielsteine im Kamerabild und setzt daraus Ziel und Hindernisse.
-
-- Service `auto/start` (`Trigger`):
-  1. Sucht einen **blauen** Stein (Ziel). Ohne blauen Stein bricht die Funktion ab.
-  2. Sucht **rote** Steine (Hindernisse) und setzt die betroffenen Gitterknoten als Hindernisse.
-  3. Hindernisse aus der letzten Erkennung werden entfernt, Hindernisse, die von Hand gesetzt wurden, bleiben.
-  4. Veröffentlicht den blauen Stein als Ziel auf `navigation/goal`.
-- Ignoriert Objekte in der Nähe des Roboters (`robot_ignore_m`).
-- Benötigt ein Kamerabild, das nicht älter als 2 s ist.
-
 #### `visualization_node.py` (Node `visualization`)
 
 Zeigt das Kamerabild, die Draufsicht und den Zustand an und nimmt Mausklicks entgegen. Veröffentlicht außerdem das gerenderte Bild auf `visualization/image`.
@@ -243,7 +231,6 @@ Zeigt das Kamerabild, die Draufsicht und den Zustand an und nimmt Mausklicks ent
   - `l`: Linienmodus (zwei Klicks = Linie, rechte Maustaste löscht die nächste Linie, `x` löscht alle)
   - `f`: Front des Roboters markieren
   - `p`: Position des Roboters markieren, wenn er verloren ist
-  - `a`: automatische Erkennung starten (Auto-Node)
   - `m`: Feld neu kalibrieren
   - `c`: Navigation abbrechen
   - `Esc`: Aktion abbrechen
@@ -262,7 +249,6 @@ Zeigt das Kamerabild, die Draufsicht und den Zustand an und nimmt Mausklicks ent
 | `planner_node` | `planner_node.py` | sub `grid/state`; srv `planner/plan` |
 | `motion_controller_node` | `motion_controller_node.py` | sub `robot/pose`; action `motion/move_to_waypoint`; srv `motion/step` |
 | `navigator_node` | `navigator_node.py` | sub `robot/pose`, `grid/state`, `navigation/goal`, `navigation/goal_xy`, `navigation/cancel`; pub `navigation/status`, `navigation/path`; action `navigation/navigate_to_cell` |
-| `auto_node` | `auto_node.py` | sub `camera/image_raw`, `field/calibration`, `robot/pose`; pub `navigation/goal`; srv `auto/start` |
 | `visualization_node` | `visualization_node.py` | sub fast alle; pub `visualization/image`, `navigation/goal`, `navigation/cancel`; Clients für alle Services oben |
 | `petoi_subscriber` | `petoi_subscriber.py` | sub `/bittle_01/cmd_vel`; WebSocket zum Roboter |
 

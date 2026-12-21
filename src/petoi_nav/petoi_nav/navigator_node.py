@@ -32,25 +32,18 @@ class NavigatorNode(Node):
     def __init__(self):
         super().__init__('navigator')
         self.lattice = declare_lattice(self)
-        self.rows, self.cols = self.lattice.shape  # navigation nodes, not field cells
+        self.rows, self.cols = self.lattice.shape
         p = lambda name, value: self.declare_parameter(name, value).value
         self.rate = p('loop_rate', 5.0)
         self.goal_tolerance = p('goal_tolerance', 0.03)
         self.waypoint_tolerance = p('waypoint_tolerance', 0.04)
         self.deviation_threshold = p('deviation_threshold', 0.06)
-        # beyond deviation_threshold the robot simply walks on from where it is (the motion controller aims at the
-        # waypoint after every step anyway), as long as the direct way there crosses no line. Replanned only then,
-        # or when it is further off than this.
         self.deviation_replan = p('deviation_replan_m', 0.15)
         self.pose_timeout = p('pose_timeout', 0.5)
         self.lost_abort_after = p('localization_lost_abort_after', 15.0)
         self.max_replans = p('max_replans', 20)
         self.service_timeout = p('service_timeout', 3.0)
-        # final goal: the motion controller fine-positions the gripper (averaged measurements, small learned steps)
         self.precise_final = p('precise_final', True)
-        # goal radius: the goal counts as reached when the gripper is this close to it (with precise_final the
-        # fine positioning stops there; without, the normal approach). goal_tolerance stays the hand-over distance
-        # from the normal approach to the fine positioning and is at least the goal radius.
         self.goal_radius = p('goal_radius_m', 0.01)
         self.precise_tolerance = self.goal_radius
         if self.precise_final:
@@ -59,10 +52,8 @@ class NavigatorNode(Node):
             self.goal_tolerance = self.goal_radius
         self.get_logger().info(f'goal counts as reached within {self.goal_radius * 100:.1f} cm'
                                + (' (fine positioning)' if self.precise_final else ''))
-        # after every intermediate waypoint: turn on the spot until the front points to the goal, then plan again
-        # from there (the new plan starts from the real position and heading)
         self.face_goal = p('face_goal_between_steps', True)
-        self.max_steps = p('max_steps', 40)  # limit for these step-wise replans per goal
+        self.max_steps = p('max_steps', 40)
 
         self.group = ReentrantCallbackGroup()
         self.pose = None
@@ -77,16 +68,13 @@ class NavigatorNode(Node):
         self.create_subscription(RobotPose2D, 'robot/pose', self.on_pose, 10, callback_group=self.group)
         self.create_subscription(GridState, 'grid/state', self.on_grid, LATCHED, callback_group=self.group)
         self.create_subscription(GridCell, 'navigation/goal', self.on_goal_topic, 10, callback_group=self.group)
-        # goal as integer grid coordinates: x = column, y = row, (0, 0) = bottom left
         self.create_subscription(GridPoint, 'navigation/goal_xy', self.on_goal_xy, 10, callback_group=self.group)
-        # exact goal position in field coordinates (m), e.g. the measured stone; planned via the nearest node
         self.create_subscription(Point, 'navigation/goal_position', self.on_goal_position, 10,
                                  callback_group=self.group)
         self.create_subscription(Empty, 'navigation/cancel', self.on_cancel_topic, 10, callback_group=self.group)
         self.status_pub = self.create_publisher(NavigationStatus, 'navigation/status', 10)
         self.path_pub = self.create_publisher(Path, 'navigation/path', LATCHED)
         self.planner = self.create_client(PlanPath, 'planner/plan', callback_group=self.group)
-        # at the goal: pick a stone up, or put the held one down (gripper node decides from what it holds)
         self.gripper_at_goal = p('gripper_at_goal', True)
         self.gripper_timeout = p('gripper_timeout', 20.0)
         self.gripper = self.create_client(Trigger, 'gripper/at_goal', callback_group=self.group)
@@ -95,13 +83,11 @@ class NavigatorNode(Node):
         self.server = ActionServer(self, NavigateToCell, 'navigation/navigate_to_cell', self.execute,
                                    cancel_callback=lambda _: CancelResponse.ACCEPT, callback_group=self.group)
         self.create_timer(0.5, self.publish_status, callback_group=self.group)
-        self.beat_info = None  # dict while a goal is active
+        self.beat_info = None
         self.stall_warning = p('stall_warning', 20.0)
         self.create_timer(p('status_period', 2.0), self.log_status, callback_group=self.group)
 
     def on_pose(self, msg):
-        # keep the last valid pose: single frames without a detection (motion blur, a missed ROI)
-        # must not count as 'lost'; lost means no valid pose for pose_timeout
         if msg.valid:
             self.pose = msg
             self.pose_time = time.monotonic()
@@ -135,7 +121,6 @@ class NavigatorNode(Node):
         self.get_logger().info('navigation canceled')
 
     def beat(self, **values):
-        """Update the heartbeat; progress = other step/state or at least 1 cm closer to the goal."""
         info = self.beat_info
         if info is None:
             return
@@ -190,7 +175,6 @@ class NavigatorNode(Node):
             self.status_pub.publish(self.status)
 
     def publish_path(self, points):
-        """points: world (x, y) tuples, drawn by the visualization."""
         msg = Path()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = 'field'
@@ -225,7 +209,6 @@ class NavigatorNode(Node):
             raise Abort(f'planning failed: {response.message}')
         position = (self.pose.x, self.pose.y)
         if response.waypoints:
-            # 'outside' strategy: metric waypoints, some of them to be reached walking backwards
             flat = list(response.waypoints)
             n = len(flat) // 2
             backward = list(response.backward) or [False] * n
@@ -250,7 +233,6 @@ class NavigatorNode(Node):
 
     def waypoints_for(self, path, position):
         waypoints = [self.cell_center(c) for c in corner_cells(path)]
-        # corner_cells drops the start node; go there first if the direct way would cross a line
         if path and waypoints and crosses_any(position, waypoints[0], self.walls):
             waypoints.insert(0, self.cell_center(path[0]))
         return waypoints
@@ -297,7 +279,6 @@ class NavigatorNode(Node):
         return result
 
     def use_gripper(self):
-        """Pick up or put down at the goal. The navigation counts as successful either way."""
         if not self.gripper.service_is_ready():
             self.get_logger().warning('gripper node not running: nothing picked up or put down')
             return 'gripper not available'
@@ -332,7 +313,7 @@ class NavigatorNode(Node):
             return False
         motion['handle'], motion['result'] = handle, None
         def done(future, handle=handle):
-            if motion['handle'] is handle:  # ignore late results of canceled goals
+            if motion['handle'] is handle:
                 motion['result'] = future.result().result
         handle.get_result_async().add_done_callback(done)
         return True
@@ -367,26 +348,21 @@ class NavigatorNode(Node):
             if remaining <= self.goal_tolerance and not self.precise_final:
                 return True, f'goal reached with {replans} replans'
             if not planned and remaining <= self.goal_tolerance:
-                # already there: only fine positioning, no route
                 waypoints, planned, index, segment_start = [(goal_xy, False, False)], True, 0, position
                 self.planned_obstacles = self.obstacle_mask()
                 self.publish_path([position, goal_xy])
             elif planned and remaining <= self.goal_tolerance and index < len(waypoints) - 1:
-                # the gripper already got close to the goal on the way: skip to the final (fine) approach
                 self.cancel_motion(motion)
                 index = len(waypoints) - 1
 
             replan = not planned
             if motion['handle'] is not None and motion['result'] is None:
-                # only while walking straight: turning on the spot swings the gripper sideways by design
                 straight = motion.get('state') in ('forward', 'backward')
                 if not straight:
-                    # after turning on the spot the gripper walks a new line from where it is now
                     segment_start = position
                 off = segment_distance(position, segment_start, waypoints[index][0]) if straight else 0.0
                 if off > self.deviation_threshold and off <= self.deviation_replan \
                         and not crosses_any(position, waypoints[index][0], self.walls):
-                    # drifted sideways, but the way from here is free: keep the plan, new line from here
                     self.get_logger().info(f'{off * 100:.0f} cm off the planned line, way to the waypoint is free: '
                                            f'continuing without replanning')
                     segment_start = position
@@ -409,7 +385,6 @@ class NavigatorNode(Node):
                     motion['final_error'] = result.final_error
                     return True, f'{result.message} ({replans} replans, {steps} steps)'
                 if motion.get('turn'):
-                    # facing the goal now (or the turn failed): plan again from the real pose
                     if not result.success:
                         self.get_logger().warning(f'turning to the goal failed: {result.message}')
                     steps += 1
@@ -421,7 +396,6 @@ class NavigatorNode(Node):
                 elif result.success:
                     index += 1
                     if self.face_goal and index < len(waypoints):
-                        # intermediate waypoint reached: first turn the front to the goal
                         if self.send_motion(motion, goal_xy, self.waypoint_tolerance, turn_only=True):
                             self.set_status('driving', message=f'step {steps + 1}: turning to the goal')
                             continue

@@ -24,7 +24,6 @@ def detect_objects(image_bgr, model, colors=None, border_m=0.02, px_per_m=1500.0
     colors = colors or DEFAULT_COLORS
     b, s = border_m, px_per_m
     size = (int((model.width_m + 2 * b) * s), int((model.height_m + 2 * b) * s))
-    # world -> top view pixel: u = (x + b) * s, v = (height + b - y) * s  (y up in the field, down in images)
     world_to_top = np.array([[s, 0, b * s], [0, -s, (model.height_m + b) * s], [0, 0, 1]])
     top = cv2.warpPerspective(image_bgr, world_to_top @ model.image_to_world, size)
     hsv = cv2.cvtColor(cv2.GaussianBlur(top, (5, 5), 0), cv2.COLOR_BGR2HSV)
